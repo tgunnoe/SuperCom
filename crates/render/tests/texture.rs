@@ -429,3 +429,72 @@ fn render_texture_checks_accept_a_side_at_the_device_limit() {
         ))
     );
 }
+
+/// Pins REN-104's sentence that the byte count is computed without overflow:
+/// a level of 2^31 by 2^31 with no byte is refused for its count, which
+/// saturates at the largest u64 and equals no buffer's length.
+#[test]
+fn render_texture_checks_count_the_bytes_without_overflow() {
+    let mut set = good();
+    set.base.levels = vec![TextureLevel {
+        width: 1 << 31,
+        height: 1 << 31,
+        rgba: Vec::new(),
+    }];
+    assert_eq!(
+        check_textures(&set, u32::MAX, 16),
+        Err(Error::Texture {
+            item: TextureItem::Layer(0),
+            fault: TextureFault::Bytes {
+                level: 0,
+                expected: u64::MAX,
+                found: 0
+            }
+        })
+    );
+}
+
+/// Pins REN-104's sentence that the checks run in the order of the items
+/// (slot 0, slots 1 to 8, slot 9, first mask, second mask), the binding count
+/// first: a set with two faults is refused for the item checked first.
+#[test]
+fn render_texture_checks_follow_the_order_of_the_items() {
+    assert_eq!(
+        refused(good(), |s| {
+            s.top.levels.clear();
+            if let Some(l) = s.layers[2].as_mut() {
+                l.levels.clear();
+            }
+        }),
+        fault(TextureItem::Layer(3), TextureFault::NoLevels),
+        "slots 1 to 8 come before slot 9"
+    );
+    assert_eq!(
+        refused(good(), |s| {
+            s.top.levels.clear();
+            s.low.width = 0;
+        }),
+        fault(TextureItem::Layer(9), TextureFault::NoLevels),
+        "slot 9 comes before the first mask"
+    );
+    assert_eq!(
+        refused(good(), |s| {
+            s.low.width = 0;
+            if let Some(high) = s.high.as_mut() {
+                high.width = 0;
+            }
+        }),
+        fault(TextureItem::Mask(0), TextureFault::ZeroSide { level: 0 }),
+        "the first mask comes before the second"
+    );
+    let mut set = good();
+    set.base.levels.clear();
+    assert_eq!(
+        check_textures(&set, 4096, 11),
+        Err(Error::TextureBinding {
+            needed: 12,
+            limit: 11
+        }),
+        "the binding count comes before every item"
+    );
+}

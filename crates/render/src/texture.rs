@@ -198,7 +198,8 @@ fn check_levels(item: TextureItem, levels: &[TextureLevel], max_side: u32) -> Re
                 },
             );
         }
-        let expected = u64::from(width) * u64::from(height) * 4;
+        // Two sides' product fits in u64; a saturated count equals no buffer's length, so the comparison still refuses.
+        let expected = (u64::from(width) * u64::from(height)).saturating_mul(4);
         if u64::try_from(texture.rgba.len()) != Ok(expected) {
             return refuse(
                 item,
