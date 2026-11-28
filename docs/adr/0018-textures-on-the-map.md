@@ -194,6 +194,8 @@ docs/specs/render.md; this section records each choice and its ground.
   follows its strata does not run through its masks; the 60 installed maps all do.
 - A map's textures cost time at the start of a run: the install's archives
   mount in several seconds on the machine of the first measurement, and the six
-  textures and the mask decode in a fraction of that; `replay` mounts the
-  archives a second time after the window. Nothing is cached or threaded in
-  this version.
+  textures and the mask decode in a fraction of that. `view` mounts them once,
+  after the window opens, and draws no frame until the mount and the decode
+  are done; `replay` reads the textures through the archives it mounted before
+  the window to resolve its unit kinds, so a run mounts them once. Nothing is
+  cached or threaded in this version.
