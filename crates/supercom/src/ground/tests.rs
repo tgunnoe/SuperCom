@@ -797,3 +797,57 @@ fn supercom_ground_a_renderer_refusal_is_the_fallback() {
         Some((Item::Set, 1))
     );
 }
+
+/// A one-level DXT1 file `width` texels wide and 4 high.
+fn dds_wide(width: u32) -> Vec<u8> {
+    let mut out = b"DDS ".to_vec();
+    for word in [124_u32, 0x1007, 4, width, 0, 0, 0] {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    out.resize(76, 0);
+    out.extend_from_slice(&32_u32.to_le_bytes());
+    out.extend_from_slice(&4_u32.to_le_bytes());
+    out.extend_from_slice(b"DXT1");
+    out.resize(HEADER + usize::try_from(width / 4 * 8).unwrap_or(0), 0);
+    out
+}
+
+/// Pins REN-116's and REN-094's sentences that the set handed over holds the
+/// map's stratum k at slot k with its own scale: slot k's file is 4(k + 1)
+/// texels wide and its scale is k + 1, the first mask is 4 wide and the
+/// second 8, so a file, a scale, or a mask put at another slot or in the
+/// other mask's place reads as another width or scale.
+#[test]
+fn supercom_ground_gather_puts_each_stratum_at_its_slot_with_its_scale() {
+    let mut map = map_named("TTerrainXP", &all(), 1.0);
+    for (k, stratum) in map.strata.iter_mut().enumerate() {
+        stratum.scale = f32::from(u8::try_from(k + 1).unwrap_or(0));
+    }
+    map.high_mask = dds_wide(8);
+    let mut read = |path: &str| {
+        let slot = path
+            .strip_prefix("/env/layer")
+            .and_then(|rest| rest.strip_suffix(".dds"))
+            .and_then(|digits| digits.parse::<u32>().ok());
+        slot.map(|k| dds_wide(4 * (k + 1)))
+            .ok_or_else(|| format!("no such file {path}"))
+    };
+    let got = gather(&map, &mut read, Filtering::Linear);
+    let set = got.textures.expect("every file reads and decodes");
+    let layers = std::iter::once(&set.base)
+        .chain(
+            set.layers
+                .iter()
+                .map(|l| l.as_ref().expect("slots 1 to 8 are named")),
+        )
+        .chain(std::iter::once(&set.top));
+    let seen: Vec<(u32, f32)> = layers
+        .map(|layer| (layer.levels[0].width, layer.scale))
+        .collect();
+    let want: Vec<(u32, f32)> = (1..=10_u8)
+        .map(|n| (4 * u32::from(n), f32::from(n)))
+        .collect();
+    assert_eq!(seen, want);
+    assert_eq!(set.low.width, 4);
+    assert_eq!(set.high.map(|high| high.width), Some(8));
+}
