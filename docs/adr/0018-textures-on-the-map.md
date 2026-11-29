@@ -179,6 +179,95 @@ docs/specs/render.md; this section records each choice and its ground.
   which take plain pixel buffers, refused before anything is created and
   leaving the renderer as it was (REN-104, REN-105, REN-106).
 
+### Textures on units
+
+A unit drawn as its mesh is drawn with its own colour texture, and its army's
+colour is laid in by the alpha of its second texture. The clauses are REN-118
+to REN-140 of docs/specs/render.md; this section records each choice and its
+ground. Nothing here is drawn from the unit's other textures: the normal map,
+shine, reflection, glow, the environment map, animation, any level of detail
+but 0, and any shadow stay out.
+
+- **Textures belong to a model (REN-120, REN-121, REN-122, REN-130).** A model
+  may carry coordinate pairs, none or one for each vertex, in a buffer of
+  their own of 8 bytes a vertex whose fit is checked before any buffer exists
+  (REN-118, REN-119), and may be given a colour texture and a second texture
+  by a call of its own after the set is uploaded, naming the model by its
+  index. An instance, its two styles, the instance list, and the model's
+  24-byte layout stay as ADR-0017 ratified them: the style says how an
+  instance is shaded, and a texture is a property of what is drawn, so a lit
+  instance of a model that has textures is drawn textured, a lit instance of
+  one without as before, and a flat instance flat whatever its model holds. A
+  refused pair leaves everything as it was, and a new set drops the textures
+  with the set before it. The per-level rules are the terrain's, run by the one
+  function both use.
+- **The tint is the original's (REN-124).** A texel is the colour texture's
+  where the second texture's alpha is 0 and the army's colour where it is 1,
+  mixed between: albedo x (1 - a) + army colour x a. The ground is a read of the
+  original's unit shader, effects.scd, member effects/mesh.fx, lines 2189,
+  3056, and 2579 for the Unit, Insect, and Aeon techniques, whose colour
+  functions are at lines 2170, 3041, and 2567; REN-136 pins the member's size
+  and line count. The sum is made in stored numbers, with the army colour
+  encoded by the transfer function (REN-123), lit by REN-052's factor, and decoded as
+  REN-101 does, so a stored value reads as it does on the terrain; that is
+  this project's choice, judged at the second look.
+- **A fourth module draws them (REN-125, REN-126, REN-127, REN-139).** The
+  textured lit pipeline's source is a module of its own with its own entry
+  points, so the models' module and REN-054 stand; it is drawn within the lit
+  step, with the lit depth test, depth writes, and culling, and a textured model's
+  two textures are bound in a group of their own beside the frame's. Its pixels
+  are tested against the colour function in three target formats, with a tilted
+  model at a scale other than 1 and a dimmed colour.
+- **The colour texture's alpha is not read (REN-137, REN-134).** The three
+  techniques take the colour texture's red, green, and blue only
+  (mesh.fx lines 2170 to 2206, 3041 to 3068, and 2567 to 2594). A three-colour
+  block's code 3 decodes to black with alpha 0, and the census finds such blocks
+  everywhere: 381 of the 526 colour textures are DXT1 and each holds some,
+  1,226,693 blocks in all, 2,528 in the three DXT1 files of the committed log's
+  five kinds. They are drawn black, as a hardware decoder gives them. The second
+  look asks whether black shows on a unit where the original shows none.
+- **The coordinate is used as stored and repeats (REN-128).** No flip, v = 0 at
+  the texture's first stored row, repeat addressing, because 718 vertices of the
+  installed lod0 meshes lie outside 0 to 1 and the lines read show no flip
+  (mesh.fx lines 2184, 2185, 3049, and 3050). The binary's lookups are
+  filtered with the levels and the pixel tests' are nearest, the sampler's
+  filtering being the only difference (REN-129). The second look judges the
+  orientation.
+- **An unfinished unit's dimming reaches only its army-colour parts
+  (REN-138).** The binary already hands a lit instance the army's colour dimmed
+  by the unit's progress (REN-088); under the tint that colour is laid in only
+  where the second alpha is set, so the rest of a unit under construction is
+  not dimmed. This is this project's choice, and the second look asks whether
+  such a unit still reads as unfinished.
+- **The families (REN-131).** A kind's family is the first ShaderName of its
+  blueprint's Display.Mesh.LODs, read through the parsed blueprint as the
+  scale is, and the recorded families are Unit, Insect, and Aeon, whose
+  techniques were read for the tint and for the colour texture's alpha
+  (mesh.fx lines 4706, 5080, and 5144). The Seraphim technique (line 5210) is
+  not read, so a Seraphim kind is drawn untextured and named, by the head's
+  ruling of 2026-11-26. A kind's two files are found by the naming convention
+  alone, `units/<id>/<id>_albedo.dds` and `_specteam.dds`, because the
+  blueprint's own texture keys name another level of detail for most kinds.
+- **The kinds drawn untextured and the notice (REN-133, REN-140).** A kind
+  whose family is not recorded, whose blueprint names none, whose file is
+  missing or refused, or whose pair the renderer refuses is drawn as before and
+  named once on stderr, with its reason and the count. The summary line on
+  stdout is unchanged, so REN-072, REN-089, and REN-091 stand.
+- **When the textures are read (REN-132, REN-135).** After the window, in the
+  step that uploads the model set, through the archive reader the run mounted to
+  resolve its kinds, which the terrain's step borrows first; the resolving of
+  kinds before the window (REN-084) is unchanged, so the family is read in this
+  step from the blueprint read again. Only what is drawn is read: on the
+  committed log, ten texture files decoding to 28,661,064 bytes with every
+  level. A load that is slow is measured and reported, not remedied here.
+- **Which earlier clauses changed, and why.** REN-043 names the coordinate pairs
+  and the two new refusals; REN-052 says a lit instance of a model with
+  textures takes REN-124's colour; REN-081 says the model built from a mesh
+  takes the first coordinate pairs and that the second pairs are not read;
+  REN-090 is restated for a textured commander, whose frame no longer shows its
+  army's colour times a light across the whole mesh. Every other clause
+  from REN-001 to REN-117 stands byte for byte.
+
 ## Consequences
 
 - A later renderer unit receives decoded levels and masks without trusting a
@@ -199,3 +288,8 @@ docs/specs/render.md; this section records each choice and its ground.
   are done; `replay` reads the textures through the archives it mounted before
   the window to resolve its unit kinds, so a run mounts them once. Nothing is
   cached or threaded in this version.
+- A unit's textures cost time at the start of a run, after the window opens:
+  the ten files of the committed log decode in a fraction of the archives'
+  mount. A map of many kinds reads and decodes each kind's two files, without
+  a cache; if that is slow on a larger match, the measurement is the ground for
+  a cache or a thread, which this record does not add.
