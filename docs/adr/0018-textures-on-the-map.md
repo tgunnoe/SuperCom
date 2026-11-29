@@ -319,8 +319,9 @@ and its ground.
   view from the ground under the screen's centre. Whether the closest view
   now compares with the original is the look's to judge. A pixel test draws the
   near end over flat ground in the three target formats and expects ground in
-  the top row, which the earlier camera, seeing farther along the ground from
-  its height, did not (REN-155).
+  the top row; the earlier camera, whose target stood on the plane at the map's
+  highest point, saw so far along the ground from that height that the top rows
+  of the same 128-unit map were the clear colour (REN-155).
 - **Zooming in moves toward the cursor (REN-146, REN-147, REN-148).** The head
   observed that the original's zoom in only moves the view toward the cursor
   and that zooming out goes straight back. The ray from the drawn camera's eye

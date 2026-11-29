@@ -735,11 +735,9 @@ fn conformance_gpu_north_is_up_and_east_is_right_at_both_zoom_ends() {
 // ---- REN-142, REN-143, REN-144 ----------------------------------------
 
 /// At the near end over flat ground the frame holds ground from its top row
-/// to its bottom row. The map ends 64 world units north of the target, short
-/// of the 100 or so units the earlier camera, standing over the map's
-/// highest point, saw along the ground, so its top rows were the clear
-/// colour; the camera that stands 8 world units from the ground sees about
-/// 20 units north and the whole top row is ground.
+/// to its bottom row. The map ends 64 world units north of the target, and
+/// the camera that stands 8 world units from the ground sees about 20 units
+/// north, so the whole top row is ground.
 #[test]
 fn conformance_gpu_near_end_over_ground_draws_ground_from_top_row_to_bottom() {
     let map = map_of(8, 128.0, 1.0, |i, j| if (i, j) == (0, 0) { 20 } else { 2 });
