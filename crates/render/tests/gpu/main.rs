@@ -3308,6 +3308,50 @@ fn conformance_gpu_textured_model_is_lit_style_only_and_hidden_like_a_lit_one() 
     }
 }
 
+// REN-127
+#[test]
+fn conformance_gpu_textured_instances_write_depth() {
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let camera = ground_scene(&mut renderer);
+        must(
+            renderer.upload_models(&[textured_square(1.0)]),
+            "the set uploads",
+        );
+        // The second alpha of 255 shows the instance's colour alone.
+        let one = model_textures(
+            Filtering::Nearest,
+            &[[10, 10, 10, 255]],
+            &[[0, 0, 0, 255]],
+            (1, 1),
+        );
+        must(renderer.set_model_textures(0, &one), "the pair is accepted");
+        // The nearer instance, 12 above the ground, is listed first and the
+        // farther one, 8 above it, after it, over the same pixels: only the
+        // depth write of the first keeps the farther one from being drawn
+        // over it.
+        let farther = [0.1, 0.6, 0.2];
+        must(
+            renderer.set_instances(&[
+                at(0, [32.0, 12.0, 32.0], ARMY, Style::Lit),
+                at(0, [32.0, 8.0, 32.0], farther, Style::Lit),
+            ]),
+            "the list is stored",
+        );
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-depth");
+        // The army colour (0.8, 0.2, 0.1) encoded is (231.115, 123.555,
+        // 89.044), lit at 0.86.
+        let want = stored_pixel([231.115, 123.555, 89.044], 0.86, format);
+        let got = probe(&frame, &camera, [32.0, 12.0, 32.0]);
+        assert!(
+            near(got, want),
+            "{format:?} the nearer textured instance holds the pixel: {got:?}, want {want:?}"
+        );
+    }
+}
+
 // REN-120
 #[test]
 fn conformance_gpu_model_upload_refuses_bad_coordinates_and_changes_nothing() {
