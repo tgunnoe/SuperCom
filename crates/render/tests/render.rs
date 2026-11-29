@@ -1797,6 +1797,22 @@ fn render_target_elevation_falls_with_the_zoom_to_the_ground() {
         "target {} off the ridge",
         over_flat.target()[1]
     );
+
+    // The ground searched is the eye's disc and not the target's. The
+    // target stands at z = 60 over the flat 2 and the eye 8 cos(35 degrees)
+    // = 6.55 south of it, at z = 66.55; ground of 6 along the row of
+    // vertices at z = 80 lies inside the cells the eye's disc of radius 8
+    // reaches (to z = 74.55) and outside those the same disc about the
+    // target reaches (to z = 68), so only a search about the eye raises it:
+    // the eye to 7 and the target to 2.4114.
+    let south = map_with(2, 2, |i, j| (matches!(i, 7..=9) && j == 10).then_some(6));
+    let eye_ground = camera_at(&south, 1.0, 8.0, 64.0, 60.0);
+    assert!(
+        close(eye_ground.eye()[1], 7.0, 1e-4),
+        "eye elevation {} over ground south of the target",
+        eye_ground.eye()[1]
+    );
+    assert!(close(eye_ground.target()[1], 7.0 - NEAR_RISE, 1e-4));
 }
 
 // REN-143
