@@ -492,9 +492,34 @@ fn source_files(dir: &Path, into: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// REN-082: the binary states no faction's name: no string literal of a
-/// non-test source file holds one, and the walk read enough files that an
-/// empty one cannot pass.
+/// The factions' names a string literal of the binary never holds, and the
+/// one place a literal equal to `Aeon` stands: the line of the family list
+/// in the file that defines it, once.
+const FACTIONS: [&str; 4] = ["UEF", "Aeon", "Cybran", "Seraphim"];
+
+/// The literals of `text` that name a faction. `defines_families` is true
+/// for the one file that defines the list of the original's shader
+/// families, where a literal equal to `Aeon` on a line that holds
+/// `FAMILIES` is admitted, once; nothing longer and nothing elsewhere is.
+fn faction_literals(text: &str, defines_families: bool) -> Vec<String> {
+    let mut admitted = defines_families;
+    let mut found = Vec::new();
+    for literal in string_literals(text) {
+        let named = FACTIONS.iter().any(|faction| literal.contains(faction));
+        let on_list = text
+            .lines()
+            .any(|line| line.contains("FAMILIES") && line.contains(&format!("\"{literal}\"")));
+        if named && literal == "Aeon" && admitted && on_list {
+            admitted = false;
+        } else if named {
+            found.push(literal);
+        }
+    }
+    found
+}
+
+/// The binary names no faction to resolve a kind, and the one name a faction
+/// shares stands only in the list of the original's shader families.
 #[test]
 fn supercom_binary_names_no_faction() {
     let mut files = Vec::new();
@@ -507,20 +532,30 @@ fn supercom_binary_names_no_faction() {
         let text = std::fs::read_to_string(file);
         assert!(text.is_ok(), "{file:?} reads: {:?}", text.as_ref().err());
         let text = text.unwrap_or_default();
-        for literal in string_literals(&text) {
-            for faction in ["UEF", "Aeon", "Cybran", "Seraphim"] {
-                assert!(
-                    !literal.contains(faction),
-                    "{file:?} holds the literal {literal:?}"
-                );
-            }
-        }
+        let defines = file.ends_with("unit_textures.rs");
+        assert_eq!(
+            faction_literals(&text, defines),
+            Vec::<String>::new(),
+            "{file:?} holds a literal that names a faction"
+        );
     }
     // The reader finds a literal past a comment, an escape, and a quote
     // character, so the walk above is not blind.
     let found =
         string_literals("// \"UEF\"\nlet a = '\"'; let b = \"x\\\"y\"; let c = \"Cybran\";");
     assert_eq!(found, ["xy".to_owned(), "Cybran".to_owned()]);
+    // Nor is the exemption: one `Aeon` on the list's line is admitted in the
+    // file that defines it, a second beside it is not, the same literal in
+    // another file is not, and neither is a longer one or another faction.
+    let list = "pub const FAMILIES: [&str; 2] = [\"Unit\", \"Aeon\"];\n";
+    assert!(faction_literals(list, true).is_empty());
+    let second = format!("{list}const OTHER: &str = \"Aeon\";\n");
+    assert_eq!(faction_literals(&second, true), ["Aeon"]);
+    assert_eq!(faction_literals(list, false), ["Aeon"]);
+    let longer = "pub const FAMILIES: [&str; 1] = [\"AeonCZAR\"];\n";
+    assert_eq!(faction_literals(longer, true), ["AeonCZAR"]);
+    let other = "pub const FAMILIES: [&str; 1] = [\"Seraphim\"];\n";
+    assert_eq!(faction_literals(other, true), ["Seraphim"]);
 }
 
 /// The text of a kind's failure holds the kind and the step's name as the
