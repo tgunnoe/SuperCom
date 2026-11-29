@@ -3517,4 +3517,15 @@ fn render_textured_model_shader_source_is_a_fourth_module_assembled_from_the_con
             "the source declares {declaration:?} on a line of its own"
         );
     }
+    // The transfer function's numbers and the form of its linear segments:
+    // the encoding multiplies by 12.92 and the decoding divides by it.
+    for number in ["0.0031308", "0.04045", "12.92", "1.055", "0.055", "2.4"] {
+        assert!(
+            source.contains(number),
+            "the source holds the transfer function's {number}"
+        );
+    }
+    for form in ["v * 12.92", "v / 12.92"] {
+        assert!(source.contains(form), "the linear segment is {form:?}");
+    }
 }
