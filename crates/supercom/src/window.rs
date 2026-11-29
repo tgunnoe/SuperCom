@@ -398,6 +398,27 @@ fn set_scene(replaying: &Replaying, gfx: &mut Gfx) -> Result<(), RunError> {
     Ok(())
 }
 
+/// A drawn frame's step of the cameras: the inputs and the held keys move the
+/// goal, and the drawn camera glides toward it.
+fn step_cameras(
+    gfx: &mut Gfx,
+    size: (u32, u32),
+    inputs: &[Input],
+    held: Held,
+    seconds: Option<f32>,
+) {
+    apply_frame(
+        &mut gfx.goal,
+        &gfx.drawn,
+        &gfx.mesh,
+        size,
+        inputs,
+        held,
+        seconds,
+    );
+    glide(&mut gfx.drawn, &gfx.goal, &gfx.mesh, seconds);
+}
+
 /// Everything between the window and the first frame, in the order of the
 /// run: the window, the renderer for its surface, the grid fit check against
 /// that renderer's device, the mesh, the water, the camera, the upload, and,
@@ -524,17 +545,8 @@ impl App {
         }
         let seconds = self.clock.drawn(self.epoch.elapsed().as_secs_f64());
         let inputs = std::mem::take(&mut self.pending);
-        apply_frame(
-            &mut gfx.goal,
-            &gfx.drawn,
-            &gfx.mesh,
-            size,
-            &inputs,
-            self.held,
-            seconds,
-        );
+        step_cameras(gfx, size, &inputs, self.held, seconds);
         self.held = self.held.frame_over();
-        glide(&mut gfx.drawn, &gfx.goal, &gfx.mesh, seconds);
         if let Some(replaying) = self.replay.as_mut()
             && let Err(error) = replaying.advance()
         {
