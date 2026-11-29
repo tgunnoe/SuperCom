@@ -110,6 +110,32 @@ fn supercom_unit_mesh_model_cases() {
     assert_eq!(model_of_mesh(&other), model);
 }
 
+/// The model takes each vertex's first coordinate pair as stored, outside 0
+/// to 1 included, and nothing of the second pair, the bones, the tangents,
+/// the binormals, or the bone indices.
+#[test]
+fn supercom_unit_mesh_model_takes_the_first_pair_of_coordinates() {
+    let firsts = [[0.0, 1.5], [0.25, 1.0], [-0.5, 0.5], [2.75, 0.0]];
+    let mut mesh = quad_mesh();
+    for (vertex, first) in mesh.vertices.iter_mut().zip(firsts) {
+        vertex.uv0 = first;
+    }
+    let model = model_of_mesh(&mesh);
+    assert_eq!(model.coordinates, firsts.to_vec());
+    assert_eq!(model.positions.len(), 4);
+    let mut other = mesh.clone();
+    other.bones.push(bone());
+    for vertex in &mut other.vertices {
+        vertex.tangent = [-1.0, -2.0, -3.0];
+        vertex.binormal = [4.0, 5.0, 6.0];
+        vertex.uv1 = [9.0, 9.0];
+        vertex.bone_indices = [1, 1, 1, 1];
+    }
+    assert_eq!(model_of_mesh(&other), model);
+    other.vertices[2].uv0 = [0.5, 0.5];
+    assert_ne!(model_of_mesh(&other), model, "the first pair is read");
+}
+
 fn header() -> ReplayHeader {
     ReplayHeader {
         format_version: REPLAY_FORMAT_VERSION,

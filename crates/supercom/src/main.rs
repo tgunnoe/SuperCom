@@ -25,6 +25,7 @@ mod scene;
 mod stepping;
 #[cfg(test)]
 mod testing;
+mod unit_textures;
 mod units;
 mod window;
 
