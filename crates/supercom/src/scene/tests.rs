@@ -1323,10 +1323,10 @@ fn supercom_structures_face_south_whatever_their_heading() {
         let column = instance.transform[2];
         [column[0], column[1], column[2]]
     };
-    for heading in [0.0_f64, 1.0, -2.5] {
+    for h in [0.0_f32, 1.0, -2.5] {
+        let heading = f64::from(h);
         let list = list_at(heading, 8.0);
         assert_eq!(list.len(), 4);
-        let h = heading as f32;
         // Sorted by id: drone, mover, strider, wall.
         let along_heading = [0.5 * h.cos(), 0.0, 0.5 * h.sin()];
         for (n, want) in [

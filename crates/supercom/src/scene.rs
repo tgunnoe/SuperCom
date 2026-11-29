@@ -25,6 +25,13 @@ pub const MESH_RANGE: f32 = 50.0;
 /// heading.
 pub const FORWARD_YAW: f32 = std::f32::consts::FRAC_PI_2;
 
+/// The heading a structure's mesh is placed at: a quarter turn, which lays
+/// the mesh's +z along world +z, south (REN-156).
+pub const SOUTH_HEADING: f64 = std::f64::consts::FRAC_PI_2;
+
+/// The category that marks a structure.
+const STRUCTURE_CATEGORY: &str = "STRUCTURE";
+
 /// The least an unfinished entity's colour is multiplied by.
 pub const DIM_FLOOR: f64 = 0.4;
 
@@ -187,7 +194,7 @@ pub fn instances(
 /// The instance list of `state` as [`instances`] gives it, except that a
 /// unit whose kind `meshes` holds is one lit instance of its mesh, in its
 /// army's colour and turned a quarter turn so that the mesh's +z lies along
-/// the heading, when [`draws_mesh`] says so for its own size and the
+/// the heading, or along south for a kind that holds STRUCTURE, when [`draws_mesh`] says so for its own size and the
 /// camera's distance.
 ///
 /// # Errors
@@ -211,6 +218,13 @@ pub fn scene_instances(
             continue;
         }
         let (at, heading) = pose(entity, kept, fraction, terrain);
+        // The simulation holds the structure's own heading and is not
+        // touched; the mesh is turned south here.
+        let heading = if kind.is_some_and(|k| k.categories.contains(STRUCTURE_CATEGORY)) {
+            SOUTH_HEADING
+        } else {
+            heading
+        };
         *slot = Instance {
             model,
             transform: placement(at, to_f32(heading), unit.scale, FORWARD_YAW)?,
