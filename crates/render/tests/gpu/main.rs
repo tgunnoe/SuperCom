@@ -3214,11 +3214,11 @@ fn conformance_gpu_linear_filtering_blends_neighbouring_texels() {
     let camera = textured_scene(&mut renderer, &[textured_square(1.0)]);
     // A second alpha of 0 everywhere: the colour texture alone. On the line
     // between the first two texels of the first row the filtered lookup is
-    // their mean, (170, 70, 40), the nearest one a texel's own value.
+    // their mean, (185, 55, 40), the nearest one a texel's own value.
     let second = [[0, 0, 0, 0]; 4];
     let plain = [
         [200, 40, 40, 255],
-        [140, 100, 40, 255],
+        [170, 70, 40, 255],
         [0, 0, 0, 255],
         [0, 0, 0, 255],
     ];
@@ -3231,7 +3231,7 @@ fn conformance_gpu_linear_filtering_blends_neighbouring_texels() {
     );
     let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-linear");
     let between = probe(&frame, &camera, [32.0, 8.0, 24.0]);
-    let want = stored_pixel([170.0, 70.0, 40.0], 0.86, SRGB);
+    let want = stored_pixel([185.0, 55.0, 40.0], 0.86, SRGB);
     assert!(near(between, want), "filtered: {between:?}, want {want:?}");
     must(
         renderer.set_model_textures(
