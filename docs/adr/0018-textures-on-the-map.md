@@ -282,7 +282,7 @@ the design intends 8; the head's first look could not compare the ground
 close up, since this program's zoom did not come in as far as the original's.
 The clauses are REN-009, REN-014, REN-036, REN-141, REN-142, REN-143, REN-144,
 REN-145, REN-146, REN-147, REN-148, REN-149, REN-150, REN-151, REN-152,
-REN-153, REN-154, and REN-155 of docs/specs/render.md; this section records each choice
+REN-153, REN-154, REN-155, REN-156, and REN-157 of docs/specs/render.md; this section records each choice
 and its ground.
 
 - **The target's elevation falls with the zoom (REN-142, REN-009).** At the far
@@ -344,6 +344,19 @@ and its ground.
   and the time applied is that since the previous drawn frame, none after a
   frame not drawn, so a window minimized with a key held does not jump on its
   return and REN-038 stands as written. The replay's clock is not this time.
+
+- **Structures face south (REN-156, REN-157, REN-080).** The head reported on
+  2026-11-23 that buildings always face south and that a factory faces south
+  with vehicles exiting there; the renderer drew every mesh at the heading the
+  simulation holds, which for a structure is east. A unit drawn as its mesh whose
+  kind's categories hold STRUCTURE is now placed as a quarter turn places it,
+  its mesh's +z along world +z, decided where the instance list is built, so
+  the simulation is not touched and a structure's heading stays what it is.
+  The rule is the category alone, not the absence of motion: the two differ on
+  15 of the 568 installed kinds, one holding STRUCTURE and moving, fourteen
+  with no motion and no STRUCTURE, and the one that moves is drawn facing south
+  too. The markers do not change. Whether a drawn unit is the mirror image of
+  the original is not concluded here.
 
 ## Consequences
 
