@@ -2,7 +2,8 @@
 //! checks made before anything is created and the colour of a lit fragment
 //! of a model that has them. Nothing here names a loader type.
 
-use crate::{Error, Filtering, TextureLevel};
+use crate::texture::check_levels;
+use crate::{Error, Filtering, TextureItem, TextureLevel, srgb_encode, textured_color};
 
 /// Sampled textures the textured model pass binds: the colour texture and
 /// the second texture.
@@ -31,14 +32,27 @@ pub struct ModelTextures {
 /// fault of the colour texture and of the second texture, checked in that
 /// order.
 pub fn check_model_textures(
-    _model: usize,
-    _models: usize,
-    _has_coordinates: bool,
-    _textures: &ModelTextures,
-    _max_side: u32,
-    _max_sampled: u32,
+    model: usize,
+    models: usize,
+    has_coordinates: bool,
+    textures: &ModelTextures,
+    max_side: u32,
+    max_sampled: u32,
 ) -> Result<(), Error> {
-    Ok(())
+    if model >= models {
+        return Err(Error::ModelTextureIndex { model, models });
+    }
+    if !has_coordinates {
+        return Err(Error::ModelWithoutCoordinates { model });
+    }
+    if MODEL_SAMPLED_TEXTURES > max_sampled {
+        return Err(Error::TextureBinding {
+            needed: MODEL_SAMPLED_TEXTURES,
+            limit: max_sampled,
+        });
+    }
+    check_levels(TextureItem::ModelColour(model), &textures.colour, max_side)?;
+    check_levels(TextureItem::ModelSecond(model), &textures.second, max_side)
 }
 
 /// The linear colour a lit fragment of a model with textures returns: the
@@ -47,10 +61,14 @@ pub fn check_model_textures(
 /// alpha of `second`, then multiplied by the light of `normal` and decoded.
 #[must_use]
 pub fn textured_model_color(
-    _texel: [u8; 4],
-    _second: [u8; 4],
-    _color: [f32; 3],
-    _normal: [f32; 3],
+    texel: [u8; 4],
+    second: [u8; 4],
+    color: [f32; 3],
+    normal: [f32; 3],
 ) -> [f32; 3] {
-    [0.0; 3]
+    let alpha = f32::from(second[3]) / 255.0;
+    let stored: [f32; 3] = std::array::from_fn(|k| {
+        f32::from(texel[k]) / 255.0 * (1.0 - alpha) + srgb_encode(color[k]) * alpha
+    });
+    textured_color(stored, normal)
 }

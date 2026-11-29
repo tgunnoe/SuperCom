@@ -150,8 +150,12 @@ pub fn srgb_decode(value: f32) -> f32 {
 /// The sRGB transfer function's encoding of a linear value: `12.92 * v` at
 /// or below 0.0031308, otherwise `1.055 * v` to the power 1/2.4, less 0.055.
 #[must_use]
-pub fn srgb_encode(_value: f32) -> f32 {
-    0.0
+pub fn srgb_encode(value: f32) -> f32 {
+    if value <= 0.003_130_8 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    }
 }
 
 /// The linear colour a fragment returns for a blended stored colour and a

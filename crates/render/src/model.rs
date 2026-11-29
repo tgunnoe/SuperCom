@@ -91,6 +91,13 @@ pub fn check_model(index: usize, model: &Model) -> Result<(), Error> {
             normals: model.normals.len(),
         });
     }
+    if !model.coordinates.is_empty() && model.coordinates.len() != vertices {
+        return Err(Error::ModelCoordinateCount {
+            model: index,
+            vertices,
+            coordinates: model.coordinates.len(),
+        });
+    }
     if model.indices.len() % 3 != 0 {
         return Err(Error::ModelIndexCount {
             model: index,
@@ -115,6 +122,16 @@ pub fn check_model(index: usize, model: &Model) -> Result<(), Error> {
         .position(|(p, n)| !(finite3(*p) && finite3(*n)));
     if let Some(vertex) = vertex {
         return Err(Error::ModelNonFinite {
+            model: index,
+            vertex,
+        });
+    }
+    if let Some(vertex) = model
+        .coordinates
+        .iter()
+        .position(|pair| !pair.iter().all(|c| c.is_finite()))
+    {
+        return Err(Error::ModelCoordinateNonFinite {
             model: index,
             vertex,
         });
@@ -176,7 +193,15 @@ pub fn model_fits(vertices: usize, indices: usize, max_buffer_size: u64) -> Resu
 /// # Errors
 /// [`Error::ModelCoordinatesTooLarge`] when the buffer would exceed the
 /// limit.
-pub fn coordinates_fit(_coordinates: usize, _max_buffer_size: u64) -> Result<(), Error> {
+pub fn coordinates_fit(coordinates: usize, max_buffer_size: u64) -> Result<(), Error> {
+    let bytes = widen(coordinates).saturating_mul(u128::from(COORDINATE_BYTES));
+    if bytes > u128::from(max_buffer_size) {
+        return Err(Error::ModelCoordinatesTooLarge {
+            coordinates,
+            bytes: saturating(bytes),
+            limit: max_buffer_size,
+        });
+    }
     Ok(())
 }
 

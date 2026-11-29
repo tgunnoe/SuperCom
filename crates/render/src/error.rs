@@ -433,18 +433,7 @@ impl fmt::Display for Error {
             | Self::InstanceColor { .. }
             | Self::InstancesTooLarge { .. }
             | Self::BadPlacement { .. } => self.fmt_model(f),
-            Self::Texture { item, fault } => match item {
-                TextureItem::Layer(_) | TextureItem::Mask(_) => {
-                    write!(f, "terrain {item} {fault}")
-                }
-                TextureItem::ModelColour(_) | TextureItem::ModelSecond(_) => {
-                    write!(f, "{item} {fault}")
-                }
-            },
-            Self::TextureBinding { needed, limit } => write!(
-                f,
-                "the textured pass binds {needed} sampled textures, over the device's {limit}"
-            ),
+            Self::Texture { .. } | Self::TextureBinding { .. } => self.fmt_texture(f),
             Self::Gpu { during, reason } => {
                 write!(f, "wgpu reported an error during {during}: {reason}")
             }
@@ -498,34 +487,6 @@ impl Error {
                 f,
                 "model {model} has a normal shorter than 1e-6 at vertex {vertex}"
             ),
-            Self::ModelCoordinateCount {
-                model,
-                vertices,
-                coordinates,
-            } => write!(
-                f,
-                "model {model} holds {vertices} vertices and {coordinates} coordinate pairs; the pairs must be none or one for each vertex"
-            ),
-            Self::ModelCoordinateNonFinite { model, vertex } => write!(
-                f,
-                "model {model} has a coordinate pair that is not finite at vertex {vertex}"
-            ),
-            Self::ModelCoordinatesTooLarge {
-                coordinates,
-                bytes,
-                limit,
-            } => write!(
-                f,
-                "{coordinates} coordinate pairs need a buffer of {bytes} bytes, over the device's {limit}"
-            ),
-            Self::ModelTextureIndex { model, models } => write!(
-                f,
-                "textures were given to model {model}, but the set holds {models}"
-            ),
-            Self::ModelWithoutCoordinates { model } => write!(
-                f,
-                "textures were given to model {model}, which holds no coordinate pairs"
-            ),
             Self::ModelTooLarge {
                 vertices,
                 indices,
@@ -565,6 +526,61 @@ impl Error {
                     "the placement's {what} is not finite or, for a scale, not positive"
                 )
             }
+            other => other.fmt_pairs(f),
+        }
+    }
+
+    /// The text of the errors a texture's refusal raises.
+    fn fmt_texture(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Texture { item, fault } => match item {
+                TextureItem::Layer(_) | TextureItem::Mask(_) => {
+                    write!(f, "terrain {item} {fault}")
+                }
+                TextureItem::ModelColour(_) | TextureItem::ModelSecond(_) => {
+                    write!(f, "{item} {fault}")
+                }
+            },
+            Self::TextureBinding { needed, limit } => write!(
+                f,
+                "the textured pass binds {needed} sampled textures, over the device's {limit}"
+            ),
+            other => write!(f, "{other:?}"),
+        }
+    }
+
+    /// The text of the errors the coordinate pairs and the models' textures
+    /// raise.
+    fn fmt_pairs(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ModelCoordinateCount {
+                model,
+                vertices,
+                coordinates,
+            } => write!(
+                f,
+                "model {model} holds {vertices} vertices and {coordinates} coordinate pairs; the pairs must be none or one for each vertex"
+            ),
+            Self::ModelCoordinateNonFinite { model, vertex } => write!(
+                f,
+                "model {model} has a coordinate pair that is not finite at vertex {vertex}"
+            ),
+            Self::ModelCoordinatesTooLarge {
+                coordinates,
+                bytes,
+                limit,
+            } => write!(
+                f,
+                "{coordinates} coordinate pairs need a buffer of {bytes} bytes, over the device's {limit}"
+            ),
+            Self::ModelTextureIndex { model, models } => write!(
+                f,
+                "textures were given to model {model}, but the set holds {models}"
+            ),
+            Self::ModelWithoutCoordinates { model } => write!(
+                f,
+                "textures were given to model {model}, which holds no coordinate pairs"
+            ),
             other => write!(f, "{other:?}"),
         }
     }
