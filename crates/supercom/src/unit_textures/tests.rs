@@ -244,7 +244,7 @@ fn files(path: &str) -> Result<Vec<u8>, String> {
 #[test]
 fn supercom_unit_textures_are_read_through_the_reader_for_recorded_families_only() {
     let mut log = Vec::new();
-    let mut handed: Vec<(usize, u32, u32)> = Vec::new();
+    let mut handed: Vec<(usize, u32, u32, supercom_render::Filtering)> = Vec::new();
     let outcome = gather_units(
         &six(),
         &mut |path| {
@@ -252,7 +252,12 @@ fn supercom_unit_textures_are_read_through_the_reader_for_recorded_families_only
             files(path)
         },
         &mut |model, textures| {
-            handed.push((model, textures.colour[0].width, textures.second[0].width));
+            handed.push((
+                model,
+                textures.colour[0].width,
+                textures.second[0].width,
+                textures.filtering,
+            ));
             Ok(())
         },
     );
@@ -275,8 +280,8 @@ fn supercom_unit_textures_are_read_through_the_reader_for_recorded_families_only
     );
     assert_eq!(
         handed,
-        [(5, 4, 8)],
-        "the one pair, to the model at 4 + 1, the 4 wide colour texture first and the 8 wide second texture after it"
+        [(5, 4, 8, supercom_render::Filtering::Linear)],
+        "the one pair, to the model at 4 + 1, the 4 wide colour texture first and the 8 wide second texture after it, asking for linear lookups"
     );
     assert_eq!((outcome.reads, outcome.bytes), (11, 256));
     assert_eq!(outcome.decision.textured, ["ubb0002"]);
