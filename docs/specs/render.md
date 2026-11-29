@@ -56,6 +56,9 @@ window opens at the strategic view, where every unit of the committed log is a
 marker, and no test zooms; the close-zoom pixel test covers everything up to
 those calls, and the head's look of 2026-11-18
 closed them: zooming in, markers became meshes.
+The window's call of the unit textures' step (REN-132) is likewise reached by
+no test, the step itself being tested without a window, and it is closed by the
+head's look at the textured units.
 Structures are drawn facing east, where the head reports that the original
 builds them facing south (issue 93 of https://github.com/tgunnoe/SuperCom);
 whether a unit is drawn as the mirror image of itself in the original is
