@@ -59,6 +59,7 @@ closed them: zooming in, markers became meshes.
 The window's call of the unit textures' step (REN-132) is likewise reached by
 no test, the step itself being tested without a window, and it is closed by the
 head's look at the textured units.
+The window's handling of the cursor, the keys, and the focus and its per-frame step of the goal and the drawn camera (REN-148 to REN-154) are likewise reached by no test without a display, what they decide being in pure functions that are tested, and they are closed by the head's look.
 Structures are drawn facing south, as the head reports that the original
 builds them, whatever heading the simulation holds for them (REN-156);
 whether a unit is drawn as the mirror image of itself in the original is
