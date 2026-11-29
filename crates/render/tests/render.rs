@@ -2071,6 +2071,36 @@ fn render_cursor_ray_meets_the_drawn_surface_within_a_hundredth() {
         got[0] > 64.0 + 3.0,
         "east of the target by the aspect: {got:?}"
     );
+
+    // Every pixel of the column above the centre whose ray meets the step's
+    // flank, at whatever phase the ray's march falls in, lands within 0.01
+    // along the ray of the meeting worked by hand, 1.25 (64 - z) = y.
+    let f = frame(&near_step, 1.0);
+    let mut flanks = 0;
+    for k in 1..=19_u8 {
+        let ndc_y = f32::from(k) * 0.05;
+        let tan = common::tan_half_fov();
+        let dir = unit([
+            f.forward[0] + f.up[0] * ndc_y * tan,
+            f.forward[1] + f.up[1] * ndc_y * tan,
+            f.forward[2] + f.up[2] * ndc_y * tan,
+        ]);
+        let along = (1.25 * (64.0 - f.eye[2]) - f.eye[1]) / (dir[1] + 1.25 * dir[2]);
+        let z = f.eye[2] + along * dir[2];
+        if !(56.5..=63.5).contains(&z) {
+            continue;
+        }
+        flanks += 1;
+        let want = [f.eye[0] + along * dir[0], f.eye[1] + along * dir[1], z];
+        let got = near_step.cursor_ground(&step, [100.0, 100.0 - ndc_y * 100.0], frame_size);
+        let got = got.unwrap_or([0.0; 3]);
+        let off = length_of(sub(got, [want[0], want[1], want[2]]));
+        assert!(
+            off <= 0.01,
+            "pixel row {k}: met {got:?}, the flank is at {want:?}"
+        );
+    }
+    assert!(flanks >= 3, "only {flanks} pixels look at the flank");
 }
 
 fn length_of(a: [f32; 3]) -> f32 {
