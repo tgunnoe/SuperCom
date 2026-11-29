@@ -200,6 +200,7 @@ fn render_srgb_encode_pins_four_values_and_inverts_decode() {
     for (linear, stored) in [
         (0.0, 0.0),
         (0.003_130_8, 0.040_449_94),
+        (0.01, 0.099_85),
         (0.5, 0.735_357),
         (1.0, 1.0),
     ] {
