@@ -265,8 +265,11 @@ but 0, and any shadow stay out.
   textures takes REN-124's colour; REN-081 says the model built from a mesh
   takes the first coordinate pairs and that the second pairs are not read;
   REN-090 is restated for a textured commander, whose frame no longer shows its
-  army's colour times a light across the whole mesh. Every other clause
-  from REN-001 to REN-117 stands byte for byte.
+  army's colour times a light across the whole mesh; REN-082's last sentence
+  was narrowed by the head's ruling of 2026-11-29, so that the one name a
+  faction shares, Aeon, stands only in the list of the shader families
+  (REN-131). Every other clause from REN-001 to REN-117 stands byte for
+  byte.
 
 ## Consequences
 
