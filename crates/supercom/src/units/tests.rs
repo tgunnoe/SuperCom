@@ -433,23 +433,26 @@ fn supercom_unit_kind_resolution_reports_the_earlier_of_two_failures() {
     );
 }
 
-/// The string literals of Rust source, comments left out: the text between
-/// double quotes, with a backslash taking the next character.
-fn string_literals(source: &str) -> Vec<String> {
+/// The string literals of Rust source, comments left out, each with the
+/// 1-based line its opening quote stands on: the text between double quotes,
+/// with a backslash taking the next character.
+fn string_literals_at(source: &str) -> Vec<(usize, String)> {
     let (mut found, mut current) = (Vec::new(), String::new());
     let (mut in_string, mut in_comment) = (false, false);
+    let (mut line, mut start) = (1, 1);
     let mut chars = source.chars().peekable();
     while let Some(c) = chars.next() {
+        line += usize::from(c == '\n');
         if in_comment {
             in_comment = c != '\n';
         } else if in_string {
             match c {
                 '\\' => {
-                    let _ = chars.next();
+                    line += usize::from(chars.next() == Some('\n'));
                 }
                 '"' => {
                     in_string = false;
-                    found.push(std::mem::take(&mut current));
+                    found.push((start, std::mem::take(&mut current)));
                 }
                 _ => current.push(c),
             }
@@ -457,6 +460,7 @@ fn string_literals(source: &str) -> Vec<String> {
             in_comment = true;
         } else if c == '"' {
             in_string = true;
+            start = line;
         } else if c == '\'' {
             // A character literal: '"' must not open a string.
             if chars.peek() == Some(&'\\') {
@@ -469,6 +473,14 @@ fn string_literals(source: &str) -> Vec<String> {
         }
     }
     found
+}
+
+/// The string literals of Rust source, without their lines.
+fn string_literals(source: &str) -> Vec<String> {
+    string_literals_at(source)
+        .into_iter()
+        .map(|(_, literal)| literal)
+        .collect()
 }
 
 /// The `.rs` files under `dir`, not named for tests, found recursively.
@@ -499,21 +511,29 @@ fn source_files(dir: &Path, into: &mut Vec<std::path::PathBuf>) {
 /// in the file that defines it, once.
 const FACTIONS: [&str; 4] = ["UEF", "Aeon", "Cybran", "Seraphim"];
 
-/// The literals of `text` that name a faction. `defines_families` is true
-/// for the one file that defines the list of the original's shader
-/// families, where a literal equal to `Aeon` on a line that holds
-/// `FAMILIES` is admitted, once; nothing longer and nothing elsewhere is.
-fn faction_literals(text: &str, defines_families: bool) -> Vec<String> {
-    let mut admitted = defines_families;
+/// The file, relative to the crate, that defines the list of the original's
+/// shader families.
+const FAMILIES_FILE: &str = "src/unit_textures.rs";
+
+/// The literals of `text`, the source of the file at `relative` to the
+/// crate, that name a faction. In the one file that defines the list of the
+/// original's shader families, a literal equal to `Aeon` is admitted once, and
+/// only when it stands on the line that defines `FAMILIES`; nothing longer and
+/// nothing on another line or in another file is.
+fn faction_literals(text: &str, relative: &Path) -> Vec<String> {
+    let mut admitted = relative == Path::new(FAMILIES_FILE);
+    let lines: Vec<&str> = text.lines().collect();
     let mut found = Vec::new();
-    for literal in string_literals(text) {
-        let named = FACTIONS.iter().any(|faction| literal.contains(faction));
-        let on_list = text
-            .lines()
-            .any(|line| line.contains("FAMILIES") && line.contains(&format!("\"{literal}\"")));
-        if named && literal == "Aeon" && admitted && on_list {
+    for (line, literal) in string_literals_at(text) {
+        if !FACTIONS.iter().any(|faction| literal.contains(faction)) {
+            continue;
+        }
+        let defining = lines
+            .get(line - 1)
+            .is_some_and(|text| text.contains("const FAMILIES"));
+        if literal == "Aeon" && admitted && defining {
             admitted = false;
-        } else if named {
+        } else {
             found.push(literal);
         }
     }
@@ -534,9 +554,11 @@ fn supercom_binary_names_no_faction() {
         let text = std::fs::read_to_string(file);
         assert!(text.is_ok(), "{file:?} reads: {:?}", text.as_ref().err());
         let text = text.unwrap_or_default();
-        let defines = file.ends_with("unit_textures.rs");
+        let relative = file
+            .strip_prefix(env!("CARGO_MANIFEST_DIR"))
+            .unwrap_or(file);
         assert_eq!(
-            faction_literals(&text, defines),
+            faction_literals(&text, relative),
             Vec::<String>::new(),
             "{file:?} holds a literal that names a faction"
         );
@@ -546,18 +568,34 @@ fn supercom_binary_names_no_faction() {
     let found =
         string_literals("// \"UEF\"\nlet a = '\"'; let b = \"x\\\"y\"; let c = \"Cybran\";");
     assert_eq!(found, ["xy".to_owned(), "Cybran".to_owned()]);
-    // Nor is the exemption: one `Aeon` on the list's line is admitted in the
-    // file that defines it, a second beside it is not, the same literal in
-    // another file is not, and neither is a longer one or another faction.
+    // Nor is the exemption: one `Aeon` on the line that defines the list is
+    // admitted in the file that defines it, a second beside it is not, the
+    // same literal in another file or in the same file name in another
+    // directory is not, and neither is a longer one or another faction.
+    let home = Path::new(FAMILIES_FILE);
     let list = "pub const FAMILIES: [&str; 2] = [\"Unit\", \"Aeon\"];\n";
-    assert_eq!(faction_literals(list, true), Vec::<String>::new());
+    assert_eq!(faction_literals(list, home), Vec::<String>::new());
     let second = format!("{list}const OTHER: &str = \"Aeon\";\n");
-    assert_eq!(faction_literals(&second, true), ["Aeon"]);
-    assert_eq!(faction_literals(list, false), ["Aeon"]);
+    assert_eq!(faction_literals(&second, home), ["Aeon"]);
+    assert_eq!(faction_literals(list, Path::new("src/units.rs")), ["Aeon"]);
+    assert_eq!(
+        faction_literals(list, Path::new("src/other/unit_textures.rs")),
+        ["Aeon"]
+    );
     let longer = "pub const FAMILIES: [&str; 1] = [\"AeonCZAR\"];\n";
-    assert_eq!(faction_literals(longer, true), ["AeonCZAR"]);
+    assert_eq!(faction_literals(longer, home), ["AeonCZAR"]);
     let other = "pub const FAMILIES: [&str; 1] = [\"Seraphim\"];\n";
-    assert_eq!(faction_literals(other, true), ["Seraphim"]);
+    assert_eq!(faction_literals(other, home), ["Seraphim"]);
+    // A comment line that names FAMILIES and the quoted name does not admit
+    // a literal on another line of the defining file.
+    let moved = "// FAMILIES holds \"Aeon\"\nconst OTHER: &str = \"Aeon\";\n\
+                 pub const FAMILIES: [&str; 2] = [\"Unit\", OTHER];\n";
+    assert_eq!(faction_literals(moved, home), ["Aeon"]);
+    // The reader gives each literal's own line.
+    assert_eq!(
+        string_literals_at("a\n\"x\"\n// \"y\"\nlet b = \"w\";\n"),
+        [(2, "x".to_owned()), (4, "w".to_owned())]
+    );
 }
 
 /// The text of a kind's failure holds the kind and the step's name as the
