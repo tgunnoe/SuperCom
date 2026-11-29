@@ -42,6 +42,7 @@ pub fn marker_models() -> Vec<Model> {
 /// every normal up.
 fn flat(corners: &[[f32; 2]], indices: &[u32]) -> Model {
     Model {
+        coordinates: Vec::new(),
         positions: corners.iter().map(|[x, z]| [*x, 0.0, *z]).collect(),
         normals: corners.iter().map(|_| [0.0, 1.0, 0.0]).collect(),
         indices: indices.to_vec(),

@@ -1019,6 +1019,7 @@ fn render_steep_terrain_is_an_error() {
 /// One up-facing triangle: a model that passes every check.
 fn triangle() -> Model {
     Model {
+        coordinates: Vec::new(),
         positions: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
         normals: vec![[0.0, 1.0, 0.0]; 3],
         indices: vec![0, 1, 2],
@@ -1030,6 +1031,7 @@ fn triangle() -> Model {
 fn render_model_check_refuses_each_malformed_model() {
     assert_eq!(check_model(0, &triangle()), Ok(()));
     let no_vertices = Model {
+        coordinates: Vec::new(),
         positions: Vec::new(),
         normals: Vec::new(),
         indices: Vec::new(),
@@ -1422,6 +1424,7 @@ fn render_lit_shading_is_ambient_plus_the_light_share() {
 #[test]
 fn render_model_check_and_fit_refuse_in_their_stated_order() {
     let indices_only = Model {
+        coordinates: Vec::new(),
         positions: Vec::new(),
         normals: Vec::new(),
         indices: vec![0, 1, 2],
@@ -1431,6 +1434,7 @@ fn render_model_check_and_fit_refuse_in_their_stated_order() {
         Err(Error::EmptyModel { model: 7 })
     );
     let empty_and_unequal = Model {
+        coordinates: Vec::new(),
         positions: Vec::new(),
         normals: vec![[0.0, 1.0, 0.0]],
         indices: vec![0, 1, 2],
@@ -1440,6 +1444,7 @@ fn render_model_check_and_fit_refuse_in_their_stated_order() {
         Err(Error::EmptyModel { model: 7 })
     );
     let unequal_and_ragged = Model {
+        coordinates: Vec::new(),
         positions: vec![[0.0; 3]; 3],
         normals: vec![[0.0, 1.0, 0.0]; 2],
         indices: vec![0, 1],
@@ -1453,6 +1458,7 @@ fn render_model_check_and_fit_refuse_in_their_stated_order() {
         })
     );
     let ragged_and_wild = Model {
+        coordinates: Vec::new(),
         positions: vec![[0.0; 3]; 3],
         normals: vec![[0.0, 1.0, 0.0]; 3],
         indices: vec![0, 1, 2, 9],
@@ -1465,6 +1471,7 @@ fn render_model_check_and_fit_refuse_in_their_stated_order() {
         })
     );
     let wild_and_infinite = Model {
+        coordinates: Vec::new(),
         positions: vec![[f32::NAN; 3]; 3],
         normals: vec![[0.0, 1.0, 0.0]; 3],
         indices: vec![0, 1, 9],

@@ -9,9 +9,14 @@ use crate::{AMBIENT, Error, INDEX_BYTES, LIGHT_DIRECTION, VERTEX_BYTES};
 /// `f32` and the colour's three.
 pub const INSTANCE_BYTES: u64 = 76;
 
-/// A triangle mesh in the model's own space: one unit normal per position
-/// and 32-bit indices, three per triangle, counter-clockwise seen from
-/// outside. Nothing is checked until [`check_model`] or an upload.
+/// Bytes of one texture coordinate pair as the renderer uploads it: two
+/// `f32`, in a buffer of their own.
+pub const COORDINATE_BYTES: u64 = 8;
+
+/// A triangle mesh in the model's own space: one unit normal per position,
+/// optionally one texture coordinate pair per position, and 32-bit indices,
+/// three per triangle, counter-clockwise seen from outside. Nothing is
+/// checked until [`check_model`] or an upload.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     /// One `[x, y, z]` per vertex.
@@ -20,6 +25,9 @@ pub struct Model {
     pub normals: Vec<[f32; 3]>,
     /// Triangle corner indices into `positions`.
     pub indices: Vec<u32>,
+    /// None, or one `[u, v]` per vertex, in the order of `positions`; a model
+    /// without them cannot be given textures.
+    pub coordinates: Vec<[f32; 2]>,
 }
 
 /// How an instance is shaded and where it sits in the draw order.
@@ -83,6 +91,13 @@ pub fn check_model(index: usize, model: &Model) -> Result<(), Error> {
             normals: model.normals.len(),
         });
     }
+    if !model.coordinates.is_empty() && model.coordinates.len() != vertices {
+        return Err(Error::ModelCoordinateCount {
+            model: index,
+            vertices,
+            coordinates: model.coordinates.len(),
+        });
+    }
     if model.indices.len() % 3 != 0 {
         return Err(Error::ModelIndexCount {
             model: index,
@@ -107,6 +122,16 @@ pub fn check_model(index: usize, model: &Model) -> Result<(), Error> {
         .position(|(p, n)| !(finite3(*p) && finite3(*n)));
     if let Some(vertex) = vertex {
         return Err(Error::ModelNonFinite {
+            model: index,
+            vertex,
+        });
+    }
+    if let Some(vertex) = model
+        .coordinates
+        .iter()
+        .position(|pair| !pair.iter().all(|c| c.is_finite()))
+    {
+        return Err(Error::ModelCoordinateNonFinite {
             model: index,
             vertex,
         });
@@ -157,6 +182,25 @@ pub fn model_fits(vertices: usize, indices: usize, max_buffer_size: u64) -> Resu
                 limit: max_buffer_size,
             });
         }
+    }
+    Ok(())
+}
+
+/// Whether a model's `coordinates` coordinate pairs fit a device whose
+/// largest buffer is `max_buffer_size` bytes, at [`COORDINATE_BYTES`] each.
+/// Pure, so a caller runs it before creating any buffer.
+///
+/// # Errors
+/// [`Error::ModelCoordinatesTooLarge`] when the buffer would exceed the
+/// limit.
+pub fn coordinates_fit(coordinates: usize, max_buffer_size: u64) -> Result<(), Error> {
+    let bytes = widen(coordinates).saturating_mul(u128::from(COORDINATE_BYTES));
+    if bytes > u128::from(max_buffer_size) {
+        return Err(Error::ModelCoordinatesTooLarge {
+            coordinates,
+            bytes: saturating(bytes),
+            limit: max_buffer_size,
+        });
     }
     Ok(())
 }

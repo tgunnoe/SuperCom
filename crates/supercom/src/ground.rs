@@ -407,39 +407,47 @@ pub fn terrain(
 
 /// Where a run reads the game's files from: `view` mounts nothing before
 /// the window, so it hands on the install directory; `replay` mounted the
-/// archives to resolve its unit kinds, so it hands on that reader. Either is
-/// dropped when the texture step returns, and a run mounts at most once.
+/// archives to resolve its unit kinds, so it hands on that reader. The
+/// terrain's step and then the model set's step read through it, and it is
+/// dropped when the second returns; a run mounts at most once.
 pub enum Source {
     /// The install directory, whose archives are mounted at the first read.
     Install(PathBuf),
     /// Archives already mounted.
     Mounted(Vfs),
+    /// Archives that did not mount, and why; every read fails.
+    Unmountable(String),
+}
+
+impl Source {
+    /// Reads `path` from the archives, mounting them first when this holds
+    /// only the install directory. An install that does not mount makes every
+    /// file missing.
+    ///
+    /// # Errors
+    /// A sentence when the archives do not mount or the file cannot be read.
+    pub fn read(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        if let Self::Install(dir) = self {
+            *self = match Vfs::from_install(&*dir) {
+                Ok(vfs) => Self::Mounted(vfs),
+                Err(error) => Self::Unmountable(error.to_string()),
+            };
+        }
+        match self {
+            Self::Mounted(vfs) => vfs.read(path).map_err(|error| error.to_string()),
+            Self::Unmountable(error) => Err(format!("the archives do not mount: {error}")),
+            Self::Install(_) => Err("the archives are not mounted".to_owned()),
+        }
+    }
 }
 
 /// The step of a run between the renderer and the terrain mesh: [`terrain`]
-/// reading through `source`. An install that does not mount makes every file
-/// missing.
+/// reading through `source`.
 ///
 /// # Errors
 /// As [`terrain`].
-pub fn load(map: &Map, source: Source, renderer: &mut Renderer) -> Result<Verdict, RunError> {
-    let (mut vfs, install) = match source {
-        Source::Mounted(vfs) => (Some(Ok(vfs)), None),
-        Source::Install(dir) => (None, Some(dir)),
-    };
-    let mut read = |path: &str| {
-        let mounted = vfs.get_or_insert_with(|| {
-            let dir = install
-                .as_deref()
-                .unwrap_or_else(|| std::path::Path::new(""));
-            Vfs::from_install(dir).map_err(|error| error.to_string())
-        });
-        match mounted {
-            Ok(vfs) => vfs.read(path).map_err(|error| error.to_string()),
-            Err(error) => Err(format!("the archives do not mount: {error}")),
-        }
-    };
-    terrain(map, &mut read, renderer)
+pub fn load(map: &Map, source: &mut Source, renderer: &mut Renderer) -> Result<Verdict, RunError> {
+    terrain(map, &mut |path| source.read(path), renderer)
 }
 
 impl fmt::Display for Item {

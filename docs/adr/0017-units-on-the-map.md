@@ -382,3 +382,8 @@ REN-056); this record is the source each names.
 - **Extended on 2026-11-27:** the binary now also depends on supercom-dds, the
   texture decoder, because it decodes the map's ground textures and masks and
   hands the renderer plain pixel buffers (docs/adr/0018-textures-on-the-map.md).
+- **Extended on 2026-11-29:** a model may now also carry texture coordinate
+  pairs, one for each vertex, in a buffer of their own, and two textures given
+  to it after the set is uploaded; the statement that a model is plain
+  positions, normals, and indices otherwise stands, and an instance is
+  unchanged (docs/adr/0018-textures-on-the-map.md).

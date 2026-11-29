@@ -554,6 +554,7 @@ fn supercom_scene_interpolates_a_projectile_by_its_id() {
 
 fn small_model(lowest: f32) -> Model {
     Model {
+        coordinates: Vec::new(),
         positions: vec![[0.0, lowest, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
         normals: vec![[0.0, 1.0, 0.0]; 3],
         indices: vec![0, 1, 2],
@@ -956,10 +957,12 @@ fn lights_around(
 }
 
 /// Whole path at the near end of the zoom: over the first commander of the
-/// committed log's start state, the frame shows its mesh lit in its army's
-/// colour: pixels of that colour times a light that varies across the mesh
-/// from the ambient share to full; the same frame with the commander drawn
-/// flat, or not at all, or in the other army's colour, shows no such thing.
+/// committed log's start state, after the unit textures' step has textured
+/// all five kinds with no notice, the commander's window differs, by more
+/// than 2 in 255 in some channel, from the untextured, flat, and removed
+/// frames at at least 900 pixels and from the other army's colour at 100 to
+/// 400, and holds at least 150 pixels of the army's colour times a light
+/// (REN-090).
 #[test]
 fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() {
     use crate::prepare::prepare_replay;
@@ -1044,68 +1047,82 @@ fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() 
         centre,
         colour: army_colour(Army(1)),
     };
-    assert_lit_in_army_colour(&mut renderer, &camera, &list, &probe);
+    let before = probe.pixels(&mut renderer, &camera, &list);
+    let mut read = |path: &str| prepared.vfs.read(path).map_err(|error| error.to_string());
+    let outcome = crate::unit_textures::texture_units(&prepared.meshes, &mut read, &mut renderer);
+    assert_eq!(
+        outcome.decision.untextured,
+        [],
+        "all five kinds are textured"
+    );
+    assert_eq!(outcome.decision.textured.len(), 5);
+    assert_textured_commander(&mut renderer, &camera, &list, &probe, &before);
 }
 
-/// The assertions on the close-zoom frame: the commander is lit, and the
-/// controls (flat, absent, recoloured) show what the detector would miss.
-fn assert_lit_in_army_colour(
+/// The window around the commander, in pixels, of a frame.
+const HALF: u32 = 48;
+
+/// How many pixels of two windows differ by more than 2 in 255 in some
+/// channel.
+fn differing(a: &[[u8; 3]], b: &[[u8; 3]]) -> usize {
+    assert_eq!(a.len(), b.len(), "windows of one size");
+    a.iter()
+        .zip(b)
+        .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 2))
+        .count()
+}
+
+/// The assertions on the close-zoom frame of a textured commander: its pixels
+/// differ from the untextured frame's (`before`), from the frame without it,
+/// from the flat one, and, where the army's colour is laid in, from the
+/// other army's; and army-coloured pixels are still there.
+fn assert_textured_commander(
     renderer: &mut supercom_render::Renderer,
     camera: &Camera,
     list: &[Instance],
     probe: &Probe,
+    before: &[[u8; 3]],
 ) {
-    let lights = probe.lights(renderer, camera, list);
-    assert!(
-        lights.len() >= 150,
-        "the commander's pixels in its army's colour: {} near {:?}",
-        lights.len(),
-        probe.centre
-    );
-    let (low, high) = lights
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), l| {
-            (lo.min(*l), hi.max(*l))
-        });
-    assert!(low >= 0.28, "no pixel darker than the ambient share: {low}");
-    assert!(
-        high - low >= 0.15,
-        "the light varies across the mesh: {low} to {high}"
-    );
-    assert!(
-        lights.iter().filter(|l| **l < 0.95).count() >= 100,
-        "shaded pixels, not a flat colour"
-    );
-    let other = Probe {
-        colour: army_colour(Army(2)),
-        ..*probe
-    };
-    let strangers = other.lights(renderer, camera, list);
-    assert!(
-        strangers.len() * 20 < lights.len(),
-        "the other army's colour: {}",
-        strangers.len()
-    );
-
-    // The controls: flat, absent, and in the other army's colour.
+    let textured = probe.pixels(renderer, camera, list);
     let mut flat = list.to_vec();
     flat[0].style = Style::Flat;
-    let flat_lights = probe.lights(renderer, camera, &flat);
-    assert!(
-        flat_lights.iter().filter(|l| **l < 0.95).count() < 20,
-        "a flat commander has no shading: {}",
-        flat_lights.len()
+    let flat = probe.pixels(renderer, camera, &flat);
+    let absent = probe.pixels(renderer, camera, &list[1..]);
+    let mut other = list.to_vec();
+    other[0].color = army_colour(Army(2));
+    let other = probe.pixels(renderer, camera, &other);
+    let army = probe.lights(renderer, camera, list);
+    let (vs_untextured, vs_flat, vs_absent, vs_other) = (
+        differing(&textured, before),
+        differing(&textured, &flat),
+        differing(&textured, &absent),
+        differing(&textured, &other),
     );
-    let absent = probe.lights(renderer, camera, &list[1..]);
-    assert!(
-        absent.len() < 20,
-        "no commander, no pixels: {}",
-        absent.len()
+    println!(
+        "TEXTURED_COMMANDER untextured {vs_untextured} flat {vs_flat} absent {vs_absent} other {vs_other} army-lights {}",
+        army.len()
     );
-    let mut recoloured = list.to_vec();
-    recoloured[0].color = army_colour(Army(2));
-    let wrong = probe.lights(renderer, camera, &recoloured);
-    assert!(wrong.len() < 20, "the other army's colour: {}", wrong.len());
+    // Measured at 968, 968, 968, and 194 of the window's 9,216 pixels, with
+    // 733 army-coloured ones; llvmpipe gives 195 and 731.
+    for (name, count) in [
+        ("untextured", vs_untextured),
+        ("flat", vs_flat),
+        ("absent", vs_absent),
+    ] {
+        assert!(
+            count >= 900,
+            "the textured commander differs from the {name} frame at {count} pixels"
+        );
+    }
+    assert!(
+        (100..=400).contains(&vs_other),
+        "the army's colour is laid in at some pixels only: {vs_other}"
+    );
+    assert!(
+        army.len() >= 150,
+        "pixels of the army's colour times a light: {}",
+        army.len()
+    );
 }
 
 /// What a frame is read for: the target's size, the pixel the commander is
@@ -1118,6 +1135,29 @@ struct Probe {
 }
 
 impl Probe {
+    /// Draws `instances` and returns the pixels of the window around the
+    /// expected pixel, row by row.
+    fn pixels(
+        &self,
+        renderer: &mut supercom_render::Renderer,
+        camera: &Camera,
+        instances: &[Instance],
+    ) -> Vec<[u8; 3]> {
+        renderer
+            .set_instances(instances)
+            .expect("the list is accepted");
+        let frame = draw_square(renderer, camera, self.size);
+        let (x, y) = self.centre;
+        let mut window = Vec::new();
+        for row in y.saturating_sub(HALF)..(y + HALF).min(self.size) {
+            for column in x.saturating_sub(HALF)..(x + HALF).min(self.size) {
+                let index = usize::try_from(row * self.size + column).unwrap_or(0);
+                window.push(frame[index]);
+            }
+        }
+        window
+    }
+
     /// Draws `instances` and returns the lights of the pixels around the
     /// expected pixel that read as the colour times a light.
     fn lights(

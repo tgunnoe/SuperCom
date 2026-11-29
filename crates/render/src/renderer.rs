@@ -5,9 +5,10 @@
 use crate::terrain::VERTEX_BYTES;
 use crate::{
     Blend, Camera, Error, Filtering, INSTANCE_BYTES, Instance as Placed, Layer, Model,
-    SAMPLED_TEXTURES, Style, TerrainMesh, TerrainTextures, TextureLevel, WaterPlane,
-    check_instances, check_model, check_textures, grid_fits, grid_vertex_count, instances_fit,
-    model_fits, model_shader, shader, textured_shader,
+    ModelTextures, SAMPLED_TEXTURES, Style, TerrainMesh, TerrainTextures, TextureLevel, WaterPlane,
+    check_instances, check_model, check_model_textures, check_textures, coordinates_fit, grid_fits,
+    grid_vertex_count, instances_fit, model_fits, model_shader, shader, textured_model_shader,
+    textured_shader,
 };
 use std::num::NonZeroU64;
 use wgpu::{
@@ -104,6 +105,23 @@ struct GpuMesh {
     index_count: u32,
 }
 
+/// One uploaded model: its mesh, its coordinate buffer when it holds pairs,
+/// and the bind group of its two textures once it is given them.
+#[derive(Debug)]
+struct GpuModel {
+    mesh: GpuMesh,
+    coordinates: Option<Buffer>,
+    textures: Option<BindGroup>,
+}
+
+/// The coordinate buffer's attribute: the model's pair, at the location the
+/// textured module reads it from.
+const COORDINATE_ATTRIBUTES: [VertexAttribute; 1] = [VertexAttribute {
+    format: VertexFormat::Float32x2,
+    offset: 0,
+    shader_location: 7,
+}];
+
 /// What [`Renderer::upload`] left on the device.
 #[derive(Debug)]
 struct Scene {
@@ -176,10 +194,11 @@ pub struct Renderer {
     bind_group: BindGroup,
     frame_layout: BindGroupLayout,
     textured: Option<TexturedPipeline>,
+    textured_models: Option<TexturedPipeline>,
     terrain_textures: Option<GpuTextures>,
     depth: Option<DepthTarget>,
     scene: Option<Scene>,
-    models: Vec<GpuMesh>,
+    models: Vec<GpuModel>,
     instances: Option<GpuInstances>,
 }
 
@@ -266,6 +285,7 @@ impl Renderer {
             bind_group: made.bind_group,
             frame_layout: made.frame_layout,
             textured: None,
+            textured_models: None,
             terrain_textures: None,
             depth: None,
             scene: None,
@@ -424,22 +444,24 @@ impl Renderer {
 
     /// Checks every model of `models` and the fit of its buffers against the
     /// device's buffer limit, then uploads the set, which replaces the one
-    /// before it and empties the instance list. A set that is refused or
+    /// before it, with every model's textures, and empties the instance list. A set that is refused or
     /// fails leaves the set and the list as they were.
     ///
     /// # Errors
     /// [`Error::EmptyModel`], [`Error::ModelNormalCount`],
     /// [`Error::ModelIndexCount`], [`Error::ModelIndexRange`],
-    /// [`Error::ModelNonFinite`], or [`Error::ModelShortNormal`] (a normal
-    /// whose squared length is below 1e-12) for the first malformed model,
-    /// [`Error::ModelTooLarge`] when a model's buffer exceeds the device's
-    /// maximum buffer size, and [`Error::Gpu`] when wgpu reports an error
+    /// [`Error::ModelNonFinite`], [`Error::ModelShortNormal`] (a normal
+    /// whose squared length is below 1e-12), [`Error::ModelCoordinateCount`],
+    /// or [`Error::ModelCoordinateNonFinite`] for the first malformed model,
+    /// [`Error::ModelTooLarge`] or [`Error::ModelCoordinatesTooLarge`] when a
+    /// model's buffer exceeds the device's maximum buffer size, and [`Error::Gpu`] when wgpu reports an error
     /// while creating the buffers.
     pub fn upload_models(&mut self, models: &[Model]) -> Result<(), Error> {
         let limit = self.device.limits().max_buffer_size;
         for (at, model) in models.iter().enumerate() {
             check_model(at, model)?;
             model_fits(model.positions.len(), model.indices.len(), limit)?;
+            coordinates_fit(model.coordinates.len(), limit)?;
         }
         let set = scoped(&self.device, "model upload", || {
             models
@@ -451,7 +473,15 @@ impl Renderer {
                         .zip(&model.normals)
                         .flat_map(|(p, n)| [p[0], p[1], p[2], n[0], n[1], n[2]])
                         .collect();
-                    self.mesh_buffers("model", &vertices, &model.indices)
+                    GpuModel {
+                        mesh: self.mesh_buffers("model", &vertices, &model.indices),
+                        coordinates: (!model.coordinates.is_empty()).then(|| {
+                            let pairs: Vec<f32> =
+                                model.coordinates.iter().flatten().copied().collect();
+                            self.vertex_buffer("model coordinates", bytemuck::cast_slice(&pairs))
+                        }),
+                        textures: None,
+                    }
                 })
                 .collect::<Vec<_>>()
         })?;
@@ -557,6 +587,58 @@ impl Renderer {
         Ok(())
     }
 
+    /// Gives the model of index `model` of the uploaded set its colour
+    /// texture and its second texture: a lit instance of the model is then
+    /// drawn through the fourth shader module. A refused or failed pair
+    /// leaves the model's textures as they were, and a new set drops them.
+    ///
+    /// # Errors
+    /// [`Error::ModelTextureIndex`], [`Error::ModelWithoutCoordinates`],
+    /// [`Error::TextureBinding`], then [`Error::Texture`] for the first level
+    /// fault of either texture (see [`check_model_textures`]), all before
+    /// anything is created, and [`Error::Gpu`] when wgpu reports an error
+    /// while creating the textures, the sampler, the bind group, or the
+    /// pipeline.
+    pub fn set_model_textures(
+        &mut self,
+        model: usize,
+        textures: &ModelTextures,
+    ) -> Result<(), Error> {
+        let limits = self.device.limits();
+        check_model_textures(
+            model,
+            self.models.len(),
+            self.models
+                .get(model)
+                .is_some_and(|held| held.coordinates.is_some()),
+            textures,
+            limits.max_texture_dimension_2d,
+            limits.max_sampled_textures_per_shader_stage,
+        )?;
+        let pipeline = match &self.textured_models {
+            Some(made) => made.clone(),
+            None => scoped(&self.device, "textured model pipeline", || {
+                textured_model_pipeline(&self.device, &self.frame_layout, self.format)
+            })?,
+        };
+        let group = scoped(&self.device, "model textures", || {
+            model_texture_group(&self.device, &self.queue, &pipeline.layout, textures)
+        })?;
+        self.textured_models = Some(pipeline);
+        if let Some(held) = self.models.get_mut(model) {
+            held.textures = Some(group);
+        }
+        Ok(())
+    }
+
+    /// Whether the model of index `model` of the uploaded set has textures.
+    #[must_use]
+    pub fn model_textured(&self, model: usize) -> bool {
+        self.models
+            .get(model)
+            .is_some_and(|held| held.textures.is_some())
+    }
+
     /// Drops the terrain's textures: the terrain is drawn by the height ramp
     /// again.
     pub fn clear_terrain_textures(&mut self) {
@@ -569,20 +651,25 @@ impl Renderer {
         self.terrain_textures.is_some()
     }
 
+    fn buffer(&self, label: &'static str, usage: BufferUsages, bytes: &[u8]) -> Buffer {
+        let buffer = self.device.create_buffer(&BufferDescriptor {
+            label: Some(label),
+            size: bytes.len() as u64,
+            usage: usage | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.queue.write_buffer(&buffer, 0, bytes);
+        buffer
+    }
+
+    fn vertex_buffer(&self, label: &'static str, bytes: &[u8]) -> Buffer {
+        self.buffer(label, BufferUsages::VERTEX, bytes)
+    }
+
     fn mesh_buffers(&self, label: &'static str, vertices: &[f32], indices: &[u32]) -> GpuMesh {
-        let make = |usage: BufferUsages, bytes: &[u8]| {
-            let buffer = self.device.create_buffer(&BufferDescriptor {
-                label: Some(label),
-                size: bytes.len() as u64,
-                usage: usage | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.queue.write_buffer(&buffer, 0, bytes);
-            buffer
-        };
         GpuMesh {
-            vertices: make(BufferUsages::VERTEX, bytemuck::cast_slice(vertices)),
-            indices: make(BufferUsages::INDEX, bytemuck::cast_slice(indices)),
+            vertices: self.vertex_buffer(label, bytemuck::cast_slice(vertices)),
+            indices: self.buffer(label, BufferUsages::INDEX, bytemuck::cast_slice(indices)),
             index_count: u32::try_from(indices.len()).unwrap_or(u32::MAX),
         }
     }
@@ -679,30 +766,79 @@ impl Renderer {
                     draw_mesh(&mut pass, water);
                 }
                 if let Some(list) = &self.instances {
-                    for (style, pipeline) in [
-                        (Style::Lit, &self.lit_pipeline),
-                        (Style::Flat, &self.flat_pipeline),
-                    ] {
-                        pass.set_pipeline(pipeline);
-                        pass.set_vertex_buffer(1, list.buffer.slice(..));
-                        for run in list.runs.iter().filter(|run| run.style == style) {
-                            let Some(model) = self.models.get(run.model) else {
-                                continue;
-                            };
-                            pass.set_vertex_buffer(0, model.vertices.slice(..));
-                            pass.set_index_buffer(model.indices.slice(..), IndexFormat::Uint32);
-                            pass.draw_indexed(
-                                0..model.index_count,
-                                0,
-                                run.first..run.first + run.count,
-                            );
-                        }
-                    }
+                    let pipelines = ModelPipelines {
+                        lit: &self.lit_pipeline,
+                        textured: self.textured_models.as_ref(),
+                        flat: &self.flat_pipeline,
+                    };
+                    draw_instances(&mut pass, list, &self.models, &pipelines);
                 }
             }
             self.queue.submit([encoder.finish()]);
         })
     }
+}
+
+/// The pipelines the instances are drawn through.
+struct ModelPipelines<'a> {
+    lit: &'a RenderPipeline,
+    textured: Option<&'a TexturedPipeline>,
+    flat: &'a RenderPipeline,
+}
+
+/// Draws the instance list in the order of the draw: the lit instances of
+/// models without textures, those of models with them, then the flat ones.
+fn draw_instances(
+    pass: &mut wgpu::RenderPass<'_>,
+    list: &GpuInstances,
+    models: &[GpuModel],
+    pipelines: &ModelPipelines<'_>,
+) {
+    let runs = |style, textured| runs_of(list, models, style, textured);
+    pass.set_pipeline(pipelines.lit);
+    pass.set_vertex_buffer(1, list.buffer.slice(..));
+    for (run, model) in runs(Style::Lit, false) {
+        draw_run(pass, run, &model.mesh);
+    }
+    if let Some(made) = pipelines.textured {
+        pass.set_pipeline(&made.pipeline);
+        pass.set_vertex_buffer(1, list.buffer.slice(..));
+        for (run, model) in runs(Style::Lit, true) {
+            if let (Some(group), Some(coordinates)) = (&model.textures, &model.coordinates) {
+                pass.set_bind_group(1, group, &[]);
+                pass.set_vertex_buffer(2, coordinates.slice(..));
+                draw_run(pass, run, &model.mesh);
+            }
+        }
+    }
+    pass.set_pipeline(pipelines.flat);
+    pass.set_vertex_buffer(1, list.buffer.slice(..));
+    for (run, model) in runs(Style::Flat, false).chain(runs(Style::Flat, true)) {
+        draw_run(pass, run, &model.mesh);
+    }
+}
+
+/// The runs of `list` of one style whose models do, or do not, have
+/// textures, each with its model.
+fn runs_of<'a>(
+    list: &'a GpuInstances,
+    models: &'a [GpuModel],
+    style: Style,
+    textured: bool,
+) -> impl Iterator<Item = (&'a Run, &'a GpuModel)> {
+    list.runs
+        .iter()
+        .filter(move |run| run.style == style)
+        .filter_map(move |run| {
+            let model = models.get(run.model)?;
+            (model.textures.is_some() == textured).then_some((run, model))
+        })
+}
+
+fn draw_run(pass: &mut wgpu::RenderPass<'_>, run: &Run, mesh: &GpuMesh) {
+    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+    pass.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
+    pass.draw_indexed(0..mesh.index_count, 0, run.first..run.first + run.count);
 }
 
 fn draw_mesh(pass: &mut wgpu::RenderPass<'_>, mesh: &GpuMesh) {
@@ -1161,4 +1297,118 @@ fn terrain_textures(
         bind_group,
         uniform,
     }
+}
+
+/// The textured model pipeline: the fourth module, the frame's group and the
+/// model's textures' group, the model's own vertex layout, its instance
+/// buffer, and its coordinate buffer, with the lit depth and culling rules.
+fn textured_model_pipeline(
+    device: &Device,
+    frame_layout: &BindGroupLayout,
+    format: TextureFormat,
+) -> TexturedPipeline {
+    let texture_entry = |binding: u32| BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::FRAGMENT,
+        ty: BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("textured model"),
+        entries: &[
+            texture_entry(0),
+            texture_entry(1),
+            BindGroupLayoutEntry {
+                binding: 2,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    });
+    let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: Some("textured model"),
+        bind_group_layouts: &[Some(frame_layout), Some(&layout)],
+        immediate_size: 0,
+    });
+    let module = device.create_shader_module(ShaderModuleDescriptor {
+        label: Some("textured model"),
+        source: ShaderSource::Wgsl(textured_model_shader::textured_model_shader_source().into()),
+    });
+    let buffers = [
+        Some(VertexBufferLayout {
+            array_stride: VERTEX_BYTES,
+            step_mode: VertexStepMode::Vertex,
+            attributes: &VERTEX_ATTRIBUTES,
+        }),
+        Some(VertexBufferLayout {
+            array_stride: INSTANCE_BYTES,
+            step_mode: VertexStepMode::Instance,
+            attributes: &INSTANCE_ATTRIBUTES,
+        }),
+        Some(VertexBufferLayout {
+            array_stride: crate::COORDINATE_BYTES,
+            step_mode: VertexStepMode::Vertex,
+            attributes: &COORDINATE_ATTRIBUTES,
+        }),
+    ];
+    let pipeline = build_pipeline(
+        device,
+        &pipeline_layout,
+        format,
+        &Variant {
+            label: "textured models",
+            module: &module,
+            vertex: "vs_textured_model",
+            fragment: "fs_textured_model",
+            buffers: &buffers,
+            cull: Some(Face::Back),
+            depth_write: true,
+            depth_compare: CompareFunction::Less,
+        },
+    );
+    TexturedPipeline { pipeline, layout }
+}
+
+/// A model's two textures and the one sampler both are read through, bound
+/// in a group of their own; the lookups repeat.
+fn model_texture_group(
+    device: &Device,
+    queue: &Queue,
+    layout: &BindGroupLayout,
+    textures: &ModelTextures,
+) -> BindGroup {
+    let view = |label: &'static str, levels: &[TextureLevel]| {
+        level_texture(device, queue, label, levels).create_view(&TextureViewDescriptor::default())
+    };
+    let colour = view("model colour texture", &textures.colour);
+    let second = view("model second texture", &textures.second);
+    let lookup = sampler(
+        device,
+        "model textures",
+        textures.filtering,
+        AddressMode::Repeat,
+    );
+    device.create_bind_group(&BindGroupDescriptor {
+        label: Some("textured model"),
+        layout,
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&colour),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&second),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(&lookup),
+            },
+        ],
+    })
 }

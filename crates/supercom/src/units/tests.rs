@@ -52,6 +52,7 @@ fn quad_mesh() -> Mesh {
 
 fn model_of(positions: &[[f32; 3]], normals: &[[f32; 3]], indices: &[u32]) -> Model {
     Model {
+        coordinates: Vec::new(),
         positions: positions.to_vec(),
         normals: normals.to_vec(),
         indices: indices.to_vec(),
@@ -65,21 +66,24 @@ fn supercom_unit_mesh_model_cases() {
     let model = model_of_mesh(&quad_mesh());
     assert_eq!(
         model,
-        model_of(
-            &[
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                [1.0, -10.284, 1.0]
-            ],
-            &[
-                [0.0, 1.0, 0.0],
-                [0.0, 0.6, 0.8],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0]
-            ],
-            &[0, 1, 2, 2, 1, 3]
-        )
+        Model {
+            coordinates: vec![[0.25, 0.5]; 4],
+            ..model_of(
+                &[
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, -10.284, 1.0]
+                ],
+                &[
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.6, 0.8],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0]
+                ],
+                &[0, 1, 2, 2, 1, 3]
+            )
+        }
     );
 
     // The widest index a u16 holds stays itself.
@@ -89,7 +93,7 @@ fn supercom_unit_mesh_model_cases() {
     );
     assert_eq!(model_of_mesh(&wide).indices, vec![0, 65_534, 65_535]);
 
-    // Bones, tangents, binormals, texture coordinates, and bone indices are
+    // Bones, tangents, binormals, second coordinate pairs, and bone indices are
     // never read: a mesh that differs only in them gives the same model.
     let mut other = quad_mesh();
     other.bones.push(supercom_scm::Bone {
@@ -102,11 +106,36 @@ fn supercom_unit_mesh_model_cases() {
     for vertex in &mut other.vertices {
         vertex.tangent = [-1.0, -2.0, -3.0];
         vertex.binormal = [4.0, 5.0, 6.0];
-        vertex.uv0 = [0.9, 0.8];
         vertex.uv1 = [0.7, 0.6];
         vertex.bone_indices = [1, 1, 1, 1];
     }
     assert_eq!(model_of_mesh(&other), model);
+}
+
+/// The model takes each vertex's first coordinate pair as stored, outside 0
+/// to 1 included, and nothing of the second pair, the bones, the tangents,
+/// the binormals, or the bone indices.
+#[test]
+fn supercom_unit_mesh_model_takes_the_first_pair_of_coordinates() {
+    let firsts = [[0.0, 1.5], [0.25, 1.0], [-0.5, 0.5], [2.75, 0.0]];
+    let mut mesh = quad_mesh();
+    for (vertex, first) in mesh.vertices.iter_mut().zip(firsts) {
+        vertex.uv0 = first;
+    }
+    let model = model_of_mesh(&mesh);
+    assert_eq!(model.coordinates, firsts.to_vec());
+    assert_eq!(model.positions.len(), 4);
+    let mut other = mesh.clone();
+    other.bones.push(bone());
+    for vertex in &mut other.vertices {
+        vertex.tangent = [-1.0, -2.0, -3.0];
+        vertex.binormal = [4.0, 5.0, 6.0];
+        vertex.uv1 = [9.0, 9.0];
+        vertex.bone_indices = [1, 1, 1, 1];
+    }
+    assert_eq!(model_of_mesh(&other), model);
+    other.vertices[2].uv0 = [0.5, 0.5];
+    assert_ne!(model_of_mesh(&other), model, "the first pair is read");
 }
 
 fn header() -> ReplayHeader {
@@ -404,23 +433,26 @@ fn supercom_unit_kind_resolution_reports_the_earlier_of_two_failures() {
     );
 }
 
-/// The string literals of Rust source, comments left out: the text between
-/// double quotes, with a backslash taking the next character.
-fn string_literals(source: &str) -> Vec<String> {
+/// The string literals of Rust source, comments left out, each with the
+/// 1-based line its opening quote stands on: the text between double quotes,
+/// with a backslash taking the next character.
+fn string_literals_at(source: &str) -> Vec<(usize, String)> {
     let (mut found, mut current) = (Vec::new(), String::new());
     let (mut in_string, mut in_comment) = (false, false);
+    let (mut line, mut start) = (1, 1);
     let mut chars = source.chars().peekable();
     while let Some(c) = chars.next() {
+        line += usize::from(c == '\n');
         if in_comment {
             in_comment = c != '\n';
         } else if in_string {
             match c {
                 '\\' => {
-                    let _ = chars.next();
+                    line += usize::from(chars.next() == Some('\n'));
                 }
                 '"' => {
                     in_string = false;
-                    found.push(std::mem::take(&mut current));
+                    found.push((start, std::mem::take(&mut current)));
                 }
                 _ => current.push(c),
             }
@@ -428,6 +460,7 @@ fn string_literals(source: &str) -> Vec<String> {
             in_comment = true;
         } else if c == '"' {
             in_string = true;
+            start = line;
         } else if c == '\'' {
             // A character literal: '"' must not open a string.
             if chars.peek() == Some(&'\\') {
@@ -440,6 +473,14 @@ fn string_literals(source: &str) -> Vec<String> {
         }
     }
     found
+}
+
+/// The string literals of Rust source, without their lines.
+fn string_literals(source: &str) -> Vec<String> {
+    string_literals_at(source)
+        .into_iter()
+        .map(|(_, literal)| literal)
+        .collect()
 }
 
 /// The `.rs` files under `dir`, not named for tests, found recursively.
@@ -465,9 +506,42 @@ fn source_files(dir: &Path, into: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// REN-082: the binary states no faction's name: no string literal of a
-/// non-test source file holds one, and the walk read enough files that an
-/// empty one cannot pass.
+/// The factions' names a string literal of the binary never holds, and the
+/// one place a literal equal to `Aeon` stands: the line of the family list
+/// in the file that defines it, once.
+const FACTIONS: [&str; 4] = ["UEF", "Aeon", "Cybran", "Seraphim"];
+
+/// The file, relative to the crate, that defines the list of the original's
+/// shader families.
+const FAMILIES_FILE: &str = "src/unit_textures.rs";
+
+/// The literals of `text`, the source of the file at `relative` to the
+/// crate, that name a faction. In the one file that defines the list of the
+/// original's shader families, a literal equal to `Aeon` is admitted once, and
+/// only when it stands on the line that defines `FAMILIES`; nothing longer and
+/// nothing on another line or in another file is.
+fn faction_literals(text: &str, relative: &Path) -> Vec<String> {
+    let mut admitted = relative == Path::new(FAMILIES_FILE);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found = Vec::new();
+    for (line, literal) in string_literals_at(text) {
+        if !FACTIONS.iter().any(|faction| literal.contains(faction)) {
+            continue;
+        }
+        let defining = lines
+            .get(line - 1)
+            .is_some_and(|text| text.contains("const FAMILIES"));
+        if literal == "Aeon" && admitted && defining {
+            admitted = false;
+        } else {
+            found.push(literal);
+        }
+    }
+    found
+}
+
+/// The binary names no faction to resolve a kind, and the one name a faction
+/// shares stands only in the list of the original's shader families.
 #[test]
 fn supercom_binary_names_no_faction() {
     let mut files = Vec::new();
@@ -480,20 +554,48 @@ fn supercom_binary_names_no_faction() {
         let text = std::fs::read_to_string(file);
         assert!(text.is_ok(), "{file:?} reads: {:?}", text.as_ref().err());
         let text = text.unwrap_or_default();
-        for literal in string_literals(&text) {
-            for faction in ["UEF", "Aeon", "Cybran", "Seraphim"] {
-                assert!(
-                    !literal.contains(faction),
-                    "{file:?} holds the literal {literal:?}"
-                );
-            }
-        }
+        let relative = file
+            .strip_prefix(env!("CARGO_MANIFEST_DIR"))
+            .unwrap_or(file);
+        assert_eq!(
+            faction_literals(&text, relative),
+            Vec::<String>::new(),
+            "{file:?} holds a literal that names a faction"
+        );
     }
     // The reader finds a literal past a comment, an escape, and a quote
     // character, so the walk above is not blind.
     let found =
         string_literals("// \"UEF\"\nlet a = '\"'; let b = \"x\\\"y\"; let c = \"Cybran\";");
     assert_eq!(found, ["xy".to_owned(), "Cybran".to_owned()]);
+    // Nor is the exemption: one `Aeon` on the line that defines the list is
+    // admitted in the file that defines it, a second beside it is not, the
+    // same literal in another file or in the same file name in another
+    // directory is not, and neither is a longer one or another faction.
+    let home = Path::new(FAMILIES_FILE);
+    let list = "pub const FAMILIES: [&str; 2] = [\"Unit\", \"Aeon\"];\n";
+    assert_eq!(faction_literals(list, home), Vec::<String>::new());
+    let second = format!("{list}const OTHER: &str = \"Aeon\";\n");
+    assert_eq!(faction_literals(&second, home), ["Aeon"]);
+    assert_eq!(faction_literals(list, Path::new("src/units.rs")), ["Aeon"]);
+    assert_eq!(
+        faction_literals(list, Path::new("src/other/unit_textures.rs")),
+        ["Aeon"]
+    );
+    let longer = "pub const FAMILIES: [&str; 1] = [\"AeonCZAR\"];\n";
+    assert_eq!(faction_literals(longer, home), ["AeonCZAR"]);
+    let other = "pub const FAMILIES: [&str; 1] = [\"Seraphim\"];\n";
+    assert_eq!(faction_literals(other, home), ["Seraphim"]);
+    // A comment line that names FAMILIES and the quoted name does not admit
+    // a literal on another line of the defining file.
+    let moved = "// FAMILIES holds \"Aeon\"\nconst OTHER: &str = \"Aeon\";\n\
+                 pub const FAMILIES: [&str; 2] = [\"Unit\", OTHER];\n";
+    assert_eq!(faction_literals(moved, home), ["Aeon"]);
+    // The reader gives each literal's own line.
+    assert_eq!(
+        string_literals_at("a\n\"x\"\n// \"y\"\nlet b = \"w\";\n"),
+        [(2, "x".to_owned()), (4, "w".to_owned())]
+    );
 }
 
 /// The text of a kind's failure holds the kind and the step's name as the
