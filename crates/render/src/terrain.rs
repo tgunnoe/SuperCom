@@ -201,11 +201,83 @@ impl TerrainMesh {
 }
 
 impl TerrainMesh {
-    /// The highest drawn ground within `radius` of `(x, z)`.
+    /// The highest drawn ground within `radius` of `(x, z)`: the highest
+    /// vertex elevation among the cells whose closed rectangle meets the
+    /// closed disc. It is never below the drawn surface inside the disc and
+    /// never above the highest vertex of the cells the disc touches. `None`
+    /// for a disc that meets no cell, for a point or a radius that is not
+    /// finite, and for a radius below 0.
     #[must_use]
-    pub fn highest_within(&self, _x: f32, _z: f32, _radius: f32) -> Option<f32> {
-        None
+    pub fn highest_within(&self, x: f32, z: f32, radius: f32) -> Option<f32> {
+        if !(x.is_finite() && z.is_finite() && radius.is_finite()) || radius < 0.0 {
+            return None;
+        }
+        if x + radius < 0.0
+            || x - radius > self.width
+            || z + radius < 0.0
+            || z - radius > self.height
+        {
+            return None;
+        }
+        let (cell_x, cell_z) = (
+            self.width / to_f32(self.columns),
+            self.height / to_f32(self.rows),
+        );
+        // The disc about its centre covers a cell's rectangle when it
+        // covers the rectangle's farthest corner, so a disc that covers the
+        // extent's four corners reaches every cell.
+        let covers = |cx: f32, cz: f32| (cx - x).hypot(cz - z) <= radius;
+        if covers(0.0, 0.0)
+            && covers(self.width, 0.0)
+            && covers(0.0, self.height)
+            && covers(self.width, self.height)
+        {
+            return Some(self.highest);
+        }
+        let last_row = self.rows.checked_sub(1)?;
+        let stride = usize::try_from(self.columns).ok()? + 1;
+        let first_row = cell_of(z - radius, cell_z, last_row);
+        let end_row = cell_of(z + radius, cell_z, last_row);
+        let mut highest = f32::NEG_INFINITY;
+        for row in first_row..=end_row {
+            // The nearest the row's cells come to the centre along z.
+            let (top, bottom) = (to_f32(row) * cell_z, to_f32(row + 1) * cell_z);
+            let along_z = (top - z).max(z - bottom).max(0.0);
+            if along_z > radius {
+                continue;
+            }
+            let half = (radius * radius - along_z * along_z).sqrt();
+            let last_column = self.columns.checked_sub(1)?;
+            let first = cell_of(x - half, cell_x, last_column);
+            let end = cell_of(x + half, cell_x, last_column);
+            let (north, south) = (
+                usize::try_from(row).ok()? * stride,
+                usize::try_from(row + 1).ok()? * stride,
+            );
+            for column in usize::try_from(first).ok()?..=usize::try_from(end).ok()? + 1 {
+                for index in [north + column, south + column] {
+                    if let Some(p) = self.positions.get(index) {
+                        highest = highest.max(p[1]);
+                    }
+                }
+            }
+            if highest >= self.highest {
+                break;
+            }
+        }
+        highest.is_finite().then_some(highest)
     }
+}
+
+/// The index of the cell of `size` along an axis that holds `coordinate`,
+/// clamped from 0 to `last`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the value is clamped to 0 up to the last cell before the cast"
+)]
+fn cell_of(coordinate: f32, size: f32, last: u32) -> u32 {
+    (coordinate / size).floor().clamp(0.0, to_f32(last)) as u32
 }
 
 /// The cell of `cells` along an axis of `extent` that holds `coordinate`,

@@ -1,13 +1,26 @@
 //! The camera: a top-down strategy view that pans over the map and zooms
 //! between a tilted close view and a straight-down strategic one.
 //!
-//! The target always lies on the horizontal plane at the map's highest
-//! elevation, and the eye sits south of and above it, so north is up on the
-//! screen and east is to the right. The view is built from the pitch
-//! directly, so it is finite even looking straight down.
+//! The target's elevation falls with the zoom, from the map's highest
+//! elevation at the far end to the drawn ground under it at the near end,
+//! raised only as far as keeps the eye a world unit clear of the ground
+//! near it; the eye sits south of and above the target, so north is up on
+//! the screen and east is to the right. The view is built from the pitch
+//! directly, so it is finite even looking straight down. The camera holds no
+//! heights: each operation that moves the target or the distance takes the
+//! terrain mesh and derives the elevation again.
 
 use crate::{Error, TerrainMesh};
 use std::f32::consts::FRAC_PI_2;
+
+/// A pixel count as `f32`; frames are a few thousand pixels at most.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "std has no lossless u32 to f32 conversion; sizes are far below 2^24"
+)]
+fn to_f32(n: u32) -> f32 {
+    n as f32
+}
 
 /// Vertical field of view in radians (45 degrees).
 pub const FOV_Y_RADIANS: f32 = std::f32::consts::FRAC_PI_4;
@@ -21,6 +34,20 @@ pub const NEAR_PITCH_RADIANS: f32 = 0.610_865_24;
 pub const NORMAL_ZOOM_STEP: f32 = 0.02;
 /// Fraction of the zoom range one fast-speed step moves the distance.
 pub const FAST_ZOOM_STEP: f32 = 0.08;
+
+/// The least height the eye stands over the drawn ground within its
+/// distance, in world units (REN-143).
+pub const CLEARANCE: f32 = 1.0;
+/// The share of the way, strictly between 0 and 1, that the target moves
+/// toward the cursor's ground point for the share of the distance a zoom
+/// step covers (REN-147).
+pub const CURSOR_SHARE: f32 = 0.5;
+/// The time constant, in seconds, of the glide's step (REN-152).
+pub const GLIDE_SECONDS: f32 = 0.08;
+
+/// How close to the surface the cursor's ray's meeting point is found, in
+/// world units along the ray (REN-146).
+const MEETING_TOLERANCE: f32 = 0.01;
 
 /// Safety factor on the near clip plane against the smallest depth a
 /// visible vertex can have.
@@ -51,6 +78,12 @@ pub struct Camera {
     distance: f32,
     x: f32,
     z: f32,
+    /// The target's elevation, derived from the ground by the operation
+    /// that last moved the target or the distance.
+    target_y: f32,
+    /// The eye's clearance within its distance, the lesser of the actual
+    /// one and the distance, as of the same derivation.
+    clearance: f32,
 }
 
 /// The distance at which an extent fits the view looking straight down with
@@ -132,6 +165,10 @@ impl Camera {
             distance: far,
             x: width / 2.0,
             z: height / 2.0,
+            target_y: highest,
+            // At the far end the eye stands its distance over the highest
+            // vertex, so no ground is nearer than the distance.
+            clearance: far,
         })
     }
 
@@ -148,7 +185,22 @@ impl Camera {
     /// strategic end, a fractional one by that fraction of a step. The
     /// distance clamps to the range and the target re-clamps to the region
     /// the new distance allows. A step count that is not finite is ignored.
-    pub fn zoom(&mut self, _ground: &TerrainMesh, steps: f32, speed: ZoomSpeed) {
+    pub fn zoom(&mut self, ground: &TerrainMesh, steps: f32, speed: ZoomSpeed) {
+        self.zoom_toward(ground, steps, speed, None);
+    }
+
+    /// Zooms as [`Camera::zoom`] does and, on a step toward the near end,
+    /// moves the target horizontally toward `toward`, a point `[x, z]` of
+    /// the ground, by [`CURSOR_SHARE`] times the share of the distance the
+    /// step covered, then clamps it. A step toward the far end, a step that
+    /// covers no distance, and a point that is not finite ignore the point.
+    pub fn zoom_toward(
+        &mut self,
+        ground: &TerrainMesh,
+        steps: f32,
+        speed: ZoomSpeed,
+        toward: Option<[f32; 2]>,
+    ) {
         if !steps.is_finite() {
             return;
         }
@@ -156,21 +208,33 @@ impl Camera {
             ZoomSpeed::Normal => NORMAL_ZOOM_STEP,
             ZoomSpeed::Fast => FAST_ZOOM_STEP,
         };
-        self.distance = (self.distance + steps * fraction * (self.far - NEAR_DISTANCE))
-            .clamp(NEAR_DISTANCE, self.far);
+        let before = self.distance;
+        self.distance =
+            (before + steps * fraction * (self.far - NEAR_DISTANCE)).clamp(NEAR_DISTANCE, self.far);
+        if let Some([x, z]) = toward
+            && x.is_finite()
+            && z.is_finite()
+            && self.distance < before
+        {
+            let share = CURSOR_SHARE * (before - self.distance) / before;
+            self.x += share * (x - self.x);
+            self.z += share * (z - self.z);
+        }
         self.clamp_target();
+        self.settle(ground);
     }
 
     /// Moves the target by `dx` along x and `dz` along z, in world units,
     /// then clamps it to the region the current distance allows. An offset
     /// that is not finite is ignored.
-    pub fn pan(&mut self, _ground: &TerrainMesh, dx: f32, dz: f32) {
+    pub fn pan(&mut self, ground: &TerrainMesh, dx: f32, dz: f32) {
         if !(dx.is_finite() && dz.is_finite()) {
             return;
         }
         self.x += dx;
         self.z += dz;
         self.clamp_target();
+        self.settle(ground);
     }
 
     /// Sets the aspect ratio (screen width over height), recomputing the
@@ -180,7 +244,7 @@ impl Camera {
     /// [`Error::BadAspect`] for an aspect ratio that is not finite and
     /// positive, or [`Error::ExtentTooSmall`] when the new range is empty;
     /// the camera is unchanged.
-    pub fn set_aspect(&mut self, _ground: &TerrainMesh, aspect: f32) -> Result<(), Error> {
+    pub fn set_aspect(&mut self, ground: &TerrainMesh, aspect: f32) -> Result<(), Error> {
         if !positive_finite(aspect) {
             return Err(Error::BadAspect { aspect });
         }
@@ -188,59 +252,130 @@ impl Camera {
         self.aspect = aspect;
         self.distance = self.distance.clamp(NEAR_DISTANCE, self.far);
         self.clamp_target();
+        self.settle(ground);
         Ok(())
     }
 
     /// Goes to the strategic view: the target at the map's centre and the
     /// distance at the far end of the zoom range.
-    pub fn go_strategic(&mut self, _ground: &TerrainMesh) {
+    pub fn go_strategic(&mut self, ground: &TerrainMesh) {
         self.distance = self.far;
         self.x = self.width / 2.0;
         self.z = self.height / 2.0;
+        self.settle(ground);
     }
 
-    /// Zooms as [`Camera::zoom`] does and, on a step toward the near end,
-    /// moves the target toward `toward`, a point `[x, z]` of the ground.
-    pub fn zoom_toward(
-        &mut self,
-        ground: &TerrainMesh,
-        steps: f32,
-        speed: ZoomSpeed,
-        _toward: Option<[f32; 2]>,
-    ) {
-        self.zoom(ground, steps, speed);
+    /// Moves this camera toward `goal` for `seconds`: the distance and the
+    /// target's x and z each close the same fraction, `1 - exp(-seconds /
+    /// GLIDE_SECONDS)`, of what remains, and the elevation is derived from
+    /// the ground. A time that is not finite or not positive changes
+    /// nothing.
+    pub fn approach(&mut self, ground: &TerrainMesh, goal: &Camera, seconds: f32) {
+        if !(seconds.is_finite() && seconds > 0.0) {
+            return;
+        }
+        let fraction = 1.0 - (-seconds / GLIDE_SECONDS).exp();
+        let toward = |from: f32, to: f32| {
+            let moved = from + (to - from) * fraction;
+            moved.clamp(from.min(to), from.max(to))
+        };
+        self.distance = toward(self.distance, goal.distance).clamp(NEAR_DISTANCE, self.far);
+        self.x = toward(self.x, goal.x);
+        self.z = toward(self.z, goal.z);
+        self.settle(ground);
     }
-
-    /// Moves this camera toward `goal` by the step of `seconds`.
-    pub fn approach(&mut self, _ground: &TerrainMesh, _goal: &Camera, _seconds: f32) {}
 
     /// The point where the ray from the eye through `pixel` of a frame of
-    /// `frame` pixels first meets the drawn surface.
+    /// `frame` pixels first meets the drawn surface inside the extent,
+    /// within [`MEETING_TOLERANCE`] along the ray beyond the first meeting;
+    /// `None` for a pixel that is not finite or lies outside the frame, a
+    /// frame with a side of zero, and a ray that leaves the extent or falls
+    /// below the map's lowest elevation before it meets the surface.
     #[must_use]
     pub fn cursor_ground(
         &self,
-        _ground: &TerrainMesh,
-        _pixel: [f32; 2],
-        _frame: (u32, u32),
+        ground: &TerrainMesh,
+        pixel: [f32; 2],
+        frame: (u32, u32),
     ) -> Option<[f32; 3]> {
-        None
+        let (width, height) = (to_f32(frame.0), to_f32(frame.1));
+        let [px, py] = pixel;
+        if frame.0 == 0
+            || frame.1 == 0
+            || !(px.is_finite() && py.is_finite())
+            || !(0.0..=width).contains(&px)
+            || !(0.0..=height).contains(&py)
+        {
+            return None;
+        }
+        let (sin, cos) = self.pitch().sin_cos();
+        let tan_half = (FOV_Y_RADIANS / 2.0).tan();
+        let (across, up) = (
+            (2.0 * px / width - 1.0) * tan_half * self.aspect,
+            (1.0 - 2.0 * py / height) * tan_half,
+        );
+        // The view direction is north and down by the pitch, the screen's
+        // up is its tilt, and right is +x.
+        let direction = [across, -sin + up * cos, -cos - up * sin];
+        let length = (direction[0].powi(2) + direction[1].powi(2) + direction[2].powi(2)).sqrt();
+        let direction = direction.map(|c| c / length);
+        if direction[1] >= 0.0 {
+            return None;
+        }
+        let eye = self.eye();
+        let at = |t: f32| {
+            [
+                eye[0] + t * direction[0],
+                eye[1] + t * direction[1],
+                eye[2] + t * direction[2],
+            ]
+        };
+        let below = |t: f32| {
+            let p = at(t);
+            ground.height_at(p[0], p[2]).is_some_and(|h| p[1] <= h)
+        };
+        let reach = (eye[1] - ground.lowest) / -direction[1];
+        let cell = (ground.width / to_f32(ground.columns)).min(ground.height / to_f32(ground.rows));
+        let step = (cell / 2.0).max(MEETING_TOLERANCE);
+        let mut last = 0.0;
+        let mut t = 0.0;
+        loop {
+            if below(t) {
+                // Bisect between the last sample that was not below and
+                // this one, keeping the end that is.
+                let (mut open, mut shut) = (last, t);
+                while shut - open > MEETING_TOLERANCE / 2.0 {
+                    let middle = f32::midpoint(open, shut);
+                    if below(middle) {
+                        shut = middle;
+                    } else {
+                        open = middle;
+                    }
+                }
+                return Some(at(shut));
+            }
+            if t >= reach {
+                return None;
+            }
+            last = t;
+            t = (t + step).min(reach);
+        }
     }
 
-    /// The target `[x, y, z]` in world units; y is the highest vertex
-    /// elevation.
+    /// The target `[x, y, z]` in world units; y is the elevation REN-142
+    /// derives from the ground.
     #[must_use]
     pub fn target(&self) -> [f32; 3] {
-        [self.x, self.highest, self.z]
+        [self.x, self.target_y, self.z]
     }
 
-    /// The eye `[x, y, z]` in world units: above the target's plane and
-    /// south of the target.
+    /// The eye `[x, y, z]` in world units: above and south of the target.
     #[must_use]
     pub fn eye(&self) -> [f32; 3] {
         let (sin, cos) = self.pitch().sin_cos();
         [
             self.x,
-            self.highest + self.distance * sin,
+            self.target_y + self.distance * sin,
             self.z + self.distance * cos,
         ]
     }
@@ -274,10 +409,13 @@ impl Camera {
     pub fn clip_planes(&self) -> (f32, f32) {
         let (sin, cos) = self.pitch().sin_cos();
         let tan_half = (FOV_Y_RADIANS / 2.0).tan();
-        // The eye stands `distance * sin` above the highest vertex, and a
-        // ray in the view that reaches that plane is steepest at the lower
-        // edge of the view, so no visible vertex is nearer than this.
-        let nearest = self.distance * sin / (sin + tan_half * cos);
+        // No ground within the eye's distance is nearer to the eye than the
+        // clearance, and a vertex in the view has a depth of at least its
+        // distance times the cosine of the angle from the axis to a corner
+        // ray.
+        let cos_corner =
+            1.0 / (1.0 + tan_half * tan_half * (1.0 + self.aspect * self.aspect)).sqrt();
+        let nearest = self.clearance * cos_corner;
         let diagonal = self.width.hypot(self.height);
         let farthest = (diagonal + self.distance * cos)
             .hypot(self.distance * sin + (self.highest - self.lowest));
@@ -324,6 +462,36 @@ impl Camera {
     /// the near end.
     fn nearness(&self) -> f32 {
         ((self.far - self.distance) / (self.far - NEAR_DISTANCE)).clamp(0.0, 1.0)
+    }
+
+    /// Derives the target's elevation and the eye's clearance from `ground`:
+    /// the highest elevation at the far end falling to the ground under the
+    /// target at the near end, raised, never lowered, to leave the eye
+    /// [`CLEARANCE`] over the ground within its distance.
+    fn settle(&mut self, ground: &TerrainMesh) {
+        let nearness = self.nearness();
+        let (sin, cos) = self.pitch().sin_cos();
+        let under = ground.height_at(self.x, self.z).unwrap_or(self.highest);
+        let mut target_y = under * nearness + self.highest * (1.0 - nearness);
+        let (eye_x, eye_z) = (self.x, self.z + self.distance * cos);
+        let rise = self.distance * sin;
+        // An eye a whole distance over the map's highest vertex has the
+        // distance itself as its clearance, and the query would say so.
+        let early = target_y + rise - ground.highest >= self.distance;
+        let highest_near = if early {
+            None
+        } else {
+            ground.highest_within(eye_x, eye_z, self.distance)
+        };
+        let clearance = match highest_near {
+            Some(m) => {
+                target_y = target_y.max(m + CLEARANCE - rise);
+                (target_y + rise - m).min(self.distance)
+            }
+            None => self.distance,
+        };
+        self.target_y = target_y;
+        self.clearance = clearance;
     }
 
     /// Clamps the target to the extent scaled about its centre by

@@ -2110,7 +2110,7 @@ fn render_glide_step_is_a_shared_fraction_of_the_remaining_difference() {
         c
     };
     let (d0, g0) = (start.distance(), goal.distance());
-    let (s, g) = (start.target(), goal.target());
+    let (from, to) = (start.target(), goal.target());
 
     // One time constant of 0.08 s covers 1 - 1/e = 0.632121 of the way, in
     // the distance and the target together.
@@ -2122,11 +2122,11 @@ fn render_glide_step_is_a_shared_fraction_of_the_remaining_difference() {
         "distance {} at one constant",
         one.distance()
     );
-    let t = one.target();
+    let moved = one.target();
     assert!(
-        close(t[0], s[0] + (g[0] - s[0]) * share, 5e-3)
-            && close(t[2], s[2] + (g[2] - s[2]) * share, 5e-3),
-        "target {t:?}"
+        close(moved[0], from[0] + (to[0] - from[0]) * share, 5e-3)
+            && close(moved[2], from[2] + (to[2] - from[2]) * share, 5e-3),
+        "target {moved:?}"
     );
 
     // Two steps equal one of the sum, within 1e-5.
@@ -2173,7 +2173,7 @@ fn render_glide_step_is_a_shared_fraction_of_the_remaining_difference() {
     }
     walker.approach(&ground, &goal, 1e6);
     assert!(close(walker.distance(), g0, 1e-3));
-    assert!(close(walker.target()[0], g[0], 1e-2) && close(walker.target()[2], g[2], 1e-2));
+    assert!(close(walker.target()[0], to[0], 1e-2) && close(walker.target()[2], to[2], 1e-2));
 
     // No intermediate camera needs the clamp of the target.
     let mut halfway = start;

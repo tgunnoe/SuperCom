@@ -672,11 +672,14 @@ fn conformance_gpu_water_hides_only_terrain_below_its_surface() {
 // ---- REN-023 -----------------------------------------------------------
 
 /// Higher to the east, with a high shelf along the north edge (rows 0 and
-/// 1): elevation sample times 0.125. The rise to the east is steep and sits
+/// 1): elevation sample times 0.005, so that the shelf, 2 world units, stands
+/// below the eye at the near end, which keeps a world unit over the ground
+/// near it and is 8 sin(35 degrees) above the ground under its target. The
+/// rise to the east is steep and sits
 /// in the middle columns, so at the near end, where the frame spans a few
 /// world units, the ground still differs from west to east.
 fn shelf_map() -> Map {
-    map_of(8, 64.0, 0.125, |i, j| match (j, i) {
+    map_of(8, 64.0, 0.005, |i, j| match (j, i) {
         (0 | 1, _) => 400,
         (_, 0..=3) => 0,
         (_, 4) => 120,
@@ -1872,7 +1875,7 @@ fn conformance_gpu_an_empty_instance_list_leaves_the_picture_unchanged() {
             "{name}: a model set with an empty list changes no pixel"
         );
         must(
-            renderer.set_instances(&[at(0, [32.0, 32.0, 32.0], MAGENTA, Style::Flat)]),
+            renderer.set_instances(&[at(0, [32.0, 16.0, 32.0], MAGENTA, Style::Flat)]),
             "the list is stored",
         );
         let with_list = draw_frame(&mut renderer, &camera, size, &label("list"));
