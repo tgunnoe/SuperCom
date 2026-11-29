@@ -387,3 +387,8 @@ REN-056); this record is the source each names.
   to it after the set is uploaded; the statement that a model is plain
   positions, normals, and indices otherwise stands, and an instance is
   unchanged (docs/adr/0018-textures-on-the-map.md).
+- **Changed on 2026-11-29:** REN-080 and the sentence of docs/specs/render.md
+  on facing now say that a unit drawn as its mesh whose kind holds STRUCTURE is
+  placed facing south, whatever heading the simulation holds, in place of the
+  heading alone; every other mesh and every marker is placed as before. The
+  record is docs/adr/0018-textures-on-the-map.md.
