@@ -182,6 +182,15 @@ fn dds() -> Vec<u8> {
     out
 }
 
+/// A one-level DXT1 file of 8 by 4 texels, so that the two textures of a
+/// kind can be told apart by their width.
+fn dds_wide() -> Vec<u8> {
+    let mut out = dds();
+    out[16..20].copy_from_slice(&8_u32.to_le_bytes());
+    out.resize(128 + 16, 0);
+    out
+}
+
 fn unit(kind: &str) -> UnitMesh {
     UnitMesh {
         kind: kind.to_owned(),
@@ -224,9 +233,8 @@ fn files(path: &str) -> Result<Vec<u8>, String> {
         "units/ucc0003/ucc0003_unit.bp" => Ok(blueprint_text(Some("Insect"))),
         "units/udd0004/udd0004_unit.bp" => Ok(blueprint_text(Some("Aeon"))),
         "units/uee0005/uee0005_unit.bp" => Ok(blueprint_text(None)),
-        "units/ubb0002/ubb0002_albedo.dds"
-        | "units/ubb0002/ubb0002_specteam.dds"
-        | "units/udd0004/udd0004_albedo.dds" => Ok(dds()),
+        "units/ubb0002/ubb0002_albedo.dds" | "units/udd0004/udd0004_albedo.dds" => Ok(dds()),
+        "units/ubb0002/ubb0002_specteam.dds" => Ok(dds_wide()),
         "units/udd0004/udd0004_specteam.dds" => Ok(b"not a texture".to_vec()),
         _ => gone(),
     }
@@ -236,7 +244,7 @@ fn files(path: &str) -> Result<Vec<u8>, String> {
 #[test]
 fn supercom_unit_textures_are_read_through_the_reader_for_recorded_families_only() {
     let mut log = Vec::new();
-    let mut handed: Vec<(usize, usize, usize)> = Vec::new();
+    let mut handed: Vec<(usize, u32, u32)> = Vec::new();
     let outcome = gather_units(
         &six(),
         &mut |path| {
@@ -244,7 +252,7 @@ fn supercom_unit_textures_are_read_through_the_reader_for_recorded_families_only
             files(path)
         },
         &mut |model, textures| {
-            handed.push((model, textures.colour.len(), textures.second.len()));
+            handed.push((model, textures.colour[0].width, textures.second[0].width));
             Ok(())
         },
     );
@@ -267,10 +275,10 @@ fn supercom_unit_textures_are_read_through_the_reader_for_recorded_families_only
     );
     assert_eq!(
         handed,
-        [(5, 1, 1)],
-        "the one pair, to the model at 4 + 1, each texture of one level"
+        [(5, 4, 8)],
+        "the one pair, to the model at 4 + 1, the 4 wide colour texture first and the 8 wide second texture after it"
     );
-    assert_eq!((outcome.reads, outcome.bytes), (11, 192));
+    assert_eq!((outcome.reads, outcome.bytes), (11, 256));
     assert_eq!(outcome.decision.textured, ["ubb0002"]);
     let reasons: Vec<&str> = outcome
         .decision
