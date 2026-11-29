@@ -120,12 +120,19 @@ fn render_model_texture_checks_refuse_each_fault() {
         "the binding count comes before the levels"
     );
     assert_eq!(check_model_textures(2, 5, true, &good(), 4, 2), Ok(()));
+}
+
+type Make = dyn Fn(Vec<TextureLevel>) -> ModelTextures;
+
+// REN-121
+#[test]
+fn render_model_texture_checks_name_each_level_fault_and_the_texture() {
+    let check = |textures: &ModelTextures| check_model_textures(2, 5, true, textures, 4, 16);
     // Each level fault of each texture, naming the model and the texture.
     let colour = |colour: Vec<TextureLevel>| ModelTextures { colour, ..good() };
     let second = |second: Vec<TextureLevel>| ModelTextures { second, ..good() };
     let item = [TextureItem::ModelColour(2), TextureItem::ModelSecond(2)];
-    let sets: [(&dyn Fn(Vec<TextureLevel>) -> ModelTextures, TextureItem); 2] =
-        [(&colour, item[0]), (&second, item[1])];
+    let sets: [(&Make, TextureItem); 2] = [(&colour, item[0]), (&second, item[1])];
     for (make, item) in sets {
         assert_eq!(
             check(&make(Vec::new())),

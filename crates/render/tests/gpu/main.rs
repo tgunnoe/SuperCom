@@ -3186,10 +3186,14 @@ fn conformance_gpu_model_coordinates_are_used_as_stored_and_repeat() {
             "the pair is accepted",
         );
         let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-repeat");
-        for row in 0..4_usize {
-            for column in 0..4_usize {
-                let at_point = [20.0 + 8.0 * column as f32, 8.0, 20.0 + 8.0 * row as f32];
-                let shown = SHOWN[(row % 2) * 2 + column % 2];
+        for row in 0..4_u8 {
+            for column in 0..4_u8 {
+                let at_point = [
+                    20.0 + 8.0 * f32::from(column),
+                    8.0,
+                    20.0 + 8.0 * f32::from(row),
+                ];
+                let shown = SHOWN[usize::from(row % 2) * 2 + usize::from(column % 2)];
                 let want = stored_pixel(shown, 0.86, format);
                 let got = probe(&frame, &camera, at_point);
                 assert!(
@@ -3210,11 +3214,11 @@ fn conformance_gpu_linear_filtering_blends_neighbouring_texels() {
     let camera = textured_scene(&mut renderer, &[textured_square(1.0)]);
     // A second alpha of 0 everywhere: the colour texture alone. On the line
     // between the first two texels of the first row the filtered lookup is
-    // their mean, (120, 120, 40), the nearest one a texel's own value.
+    // their mean, (170, 70, 40), the nearest one a texel's own value.
     let second = [[0, 0, 0, 0]; 4];
     let plain = [
         [200, 40, 40, 255],
-        [40, 200, 40, 255],
+        [140, 100, 40, 255],
         [0, 0, 0, 255],
         [0, 0, 0, 255],
     ];
@@ -3227,7 +3231,7 @@ fn conformance_gpu_linear_filtering_blends_neighbouring_texels() {
     );
     let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-linear");
     let between = probe(&frame, &camera, [32.0, 8.0, 24.0]);
-    let want = stored_pixel([120.0, 120.0, 40.0], 0.86, SRGB);
+    let want = stored_pixel([170.0, 70.0, 40.0], 0.86, SRGB);
     assert!(near(between, want), "filtered: {between:?}, want {want:?}");
     must(
         renderer.set_model_textures(
