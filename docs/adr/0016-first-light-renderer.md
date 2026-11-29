@@ -424,3 +424,10 @@ the head had not seen it when ratifying.
   the height ramp, by the head's ruling of 2026-11-26, and REN-035's order
   gains the map's textures after the window and before the upload. The record
   is docs/adr/0018-textures-on-the-map.md.
+- **Changed on 2026-11-29:** REN-009, REN-014, and REN-036 now say that the
+  target stands on the drawn ground at the near end and not on the plane at the
+  map's highest point, that the eye keeps a world unit over the ground near it
+  with the near plane following, and that input moves a goal camera that the
+  drawn one glides to, a pan key being held and not stepped. The strategic view,
+  REN-010 to REN-013, REN-016, and REN-017 are as they were. The record is
+  docs/adr/0018-textures-on-the-map.md.

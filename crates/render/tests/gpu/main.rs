@@ -672,11 +672,14 @@ fn conformance_gpu_water_hides_only_terrain_below_its_surface() {
 // ---- REN-023 -----------------------------------------------------------
 
 /// Higher to the east, with a high shelf along the north edge (rows 0 and
-/// 1): elevation sample times 0.125. The rise to the east is steep and sits
+/// 1): elevation sample times 0.005, so that the shelf, 2 world units, stands
+/// below the eye at the near end, which keeps a world unit over the ground
+/// near it and is 8 sin(35 degrees) above the ground under its target. The
+/// rise to the east is steep and sits
 /// in the middle columns, so at the near end, where the frame spans a few
 /// world units, the ground still differs from west to east.
 fn shelf_map() -> Map {
-    map_of(8, 64.0, 0.125, |i, j| match (j, i) {
+    map_of(8, 64.0, 0.005, |i, j| match (j, i) {
         (0 | 1, _) => 400,
         (_, 0..=3) => 0,
         (_, 4) => 120,
@@ -693,7 +696,7 @@ fn conformance_gpu_north_is_up_and_east_is_right_at_both_zoom_ends() {
     let size = (160, 160);
     let far = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
     let mut near_end = far;
-    near_end.zoom(-1000.0, ZoomSpeed::Normal);
+    near_end.zoom(&mesh, -1000.0, ZoomSpeed::Normal);
     // The near end is 8 world units: at the old 40 this fixture would pass
     // too, so the end is asserted before any pixel is read.
     assert!(
@@ -703,7 +706,7 @@ fn conformance_gpu_north_is_up_and_east_is_right_at_both_zoom_ends() {
     );
     // Ten units north puts the centre row on the rise and the top of the
     // frame on the shelf's foot.
-    near_end.pan(0.0, -10.0);
+    near_end.pan(&mesh, 0.0, -10.0);
     for (name, camera) in [("far", far), ("near", near_end)] {
         let frame = draw_frame(&mut renderer, &camera, size, &format!("orientation-{name}"));
         let column = frame.column_span(80);
@@ -726,6 +729,50 @@ fn conformance_gpu_north_is_up_and_east_is_right_at_both_zoom_ends() {
             luminance(east) > luminance(west) + 40,
             "{name}: the higher ground is at the right: west reads {west:?}, east reads {east:?}"
         );
+    }
+}
+
+// ---- REN-142, REN-143, REN-144 ----------------------------------------
+
+/// At the near end over flat ground the frame holds ground from its top row
+/// to its bottom row. The map ends 64 world units north of the target, and
+/// the camera that stands 8 world units from the ground sees about 20 units
+/// north, so the whole top row is ground.
+#[test]
+fn conformance_gpu_near_end_over_ground_draws_ground_from_top_row_to_bottom() {
+    let map = map_of(8, 128.0, 1.0, |i, j| if (i, j) == (0, 0) { 20 } else { 2 });
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let mesh = scene(&mut renderer, &map, false);
+        let mut camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
+        camera.zoom(&mesh, -1000.0, ZoomSpeed::Normal);
+        assert!(
+            (camera.distance() - 8.0).abs() <= 1e-5,
+            "the near end is 8 world units, not {}",
+            camera.distance()
+        );
+        let frame = draw_frame(&mut renderer, &camera, (96, 96), "near-ground");
+        for (x, y) in [
+            (0, 0),
+            (48, 0),
+            (95, 0),
+            (10, 5),
+            (85, 5),
+            (0, 50),
+            (95, 50),
+            (48, 48),
+            (0, 95),
+            (48, 95),
+            (95, 95),
+        ] {
+            assert!(
+                frame.is_terrain(x, y),
+                "{format:?}: pixel ({x}, {y}) reads {:?}, not ground",
+                frame.at(x, y)
+            );
+        }
     }
 }
 
@@ -1812,7 +1859,7 @@ fn conformance_gpu_an_empty_instance_list_leaves_the_picture_unchanged() {
     let mesh = scene(&mut renderer, &east_ramp(), true);
     let strategic = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
     let mut close_up = strategic;
-    close_up.zoom(-1000.0, ZoomSpeed::Normal);
+    close_up.zoom(&mesh, -1000.0, ZoomSpeed::Normal);
     for (name, camera, size) in [
         ("strategic", strategic, (160, 120)),
         ("close", close_up, (96, 96)),
@@ -1826,7 +1873,7 @@ fn conformance_gpu_an_empty_instance_list_leaves_the_picture_unchanged() {
             "{name}: a model set with an empty list changes no pixel"
         );
         must(
-            renderer.set_instances(&[at(0, [32.0, 32.0, 32.0], MAGENTA, Style::Flat)]),
+            renderer.set_instances(&[at(0, [32.0, 16.0, 32.0], MAGENTA, Style::Flat)]),
             "the list is stored",
         );
         let with_list = draw_frame(&mut renderer, &camera, size, &label("list"));

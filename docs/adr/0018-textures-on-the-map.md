@@ -271,6 +271,120 @@ but 0, and any shadow stay out.
   (REN-131). Every other clause from REN-001 to REN-117 stands byte for
   byte.
 
+### The camera on the ground and the facing
+
+The second look is the head's one look at the textured units and the fixes
+together, by the head's ruling of 2026-11-29. The camera of ADR-0016 stood its
+target on the plane at the map's highest point, which at the closest zoom
+left the eye 36.4 world units along the view from the ground over the
+committed log's map and 43.1 at the median over the 60 installed maps, where
+the design intends 8; the head's first look could not compare the ground
+close up for want of zoom, and the head's words do not say which window zooms in
+less.
+The clauses are REN-009, REN-014, REN-036, REN-141, REN-142, REN-143, REN-144,
+REN-145, REN-146, REN-147, REN-148, REN-149, REN-150, REN-151, REN-152,
+REN-153, REN-154, REN-155, REN-156, and REN-157 of docs/specs/render.md; this section records each choice
+and its ground.
+
+- **The target's elevation falls with the zoom (REN-142, REN-009).** At the far
+  end the target is the map's highest elevation, so the strategic view, its
+  extent, and where every point of the map falls on the screen are as they
+  were; at the near end it is the drawn ground's elevation under the target;
+  between, it falls linearly with the zoom's nearness. The ground is the
+  terrain mesh's own height (REN-069), which each camera operation takes by
+  reference, so the camera stays a small copied value that holds no heights and
+  the elevation is derived each time, never stored from an earlier frame.
+  The near distance of 8 and the near pitch of 35 degrees are unchanged: what
+  the original's closest distance is, is not known.
+- **The eye keeps a world unit over the ground near it (REN-141, REN-143).**
+  A target on low ground at the closest zoom puts the eye 8 sin(35 degrees)
+  = 4.59 above the ground under it, and a ridge south of the target, where the
+  eye stands, could rise past that. The eye must be at least 1 world unit above
+  the drawn ground within a radius of the camera's distance, and the target is
+  raised by the least amount that gives it, never lowered, with the eye's x and
+  z, the distance, and the pitch unchanged. The highest drawn ground within a
+  radius is a query of the mesh that never answers below the surface and no
+  higher than the highest vertex of the cells the disc touches, so the
+  clearance is never short and the answer costs one pass over those cells,
+  with the map's highest vertex as the early answer. The query runs for the
+  drawn camera in every drawn frame, and between the two ends of the zoom its
+  disc can reach most of a map's cells, so its cost grows with the map's area;
+  whether it needs a faster form is open. The clearance of 1 is this
+  project's choice.
+- **The near plane follows (REN-014, REN-144).** A vertex within the eye's
+  radius is at least the lesser of the eye's clearance and the radius away, and
+  a vertex in the view has a depth of at least its distance times cos(t), t
+  being the angle from the view axis to a corner ray; the near plane is half of
+  that. At the far end it is cos(t) / 2 of the distance, nearer than the half
+  the earlier rule gave. The far plane keeps its bound, which holds because
+  the target never rises above the highest vertex.
+- **What the closest zoom measures (REN-145).** On the committed log's map at
+  the near end over its median ground the eye stands 8 world units along the
+  view from the ground under the screen's centre. Whether the closest view
+  now compares with the original is the look's to judge. A pixel test draws the
+  near end over flat ground in the three target formats and expects ground in
+  the top row; the earlier camera, whose target stood on the plane at the map's
+  highest point, saw so far along the ground from that height that the top rows
+  of the same 128-unit map were the clear colour (REN-155).
+- **Zooming in moves toward the cursor (REN-146, REN-147, REN-148).** The head
+  observed that the original's zoom in only moves the view toward the cursor
+  and that zooming out goes straight back. The ray from the drawn camera's eye
+  through the cursor's pixel finds the drawn surface as REN-146 states; a step toward
+  the near end moves the goal's target toward that point by 0.5 of the share of
+  the distance the step covers, then the clamp of REN-013 applies. The share
+  is strictly between 0 and 1 so the point drifts toward the screen's centre
+  and is not held under the cursor, as the head saw; 0.5 is this project's
+  choice, which the look judges. A step out, a cursor that is not in the
+  window, and a ray that meets no ground take the straight zoom.
+- **The glide and the held keys (REN-036, REN-149, REN-150, REN-151, REN-152, REN-153, REN-154).** Input moves a
+  goal camera and the camera that is drawn approaches it each drawn frame by
+  one fraction, 1 - exp(-t / 0.08 seconds), of the remaining distance and
+  target, which composes (two steps equal one of their sum) and never passes the
+  goal, and which stays inside REN-013's region, since the region is convex.
+  The 0.08 seconds is this project's choice within 0.05 to 0.2. A pan key is
+  held, not stepped: the goal moves at 1.0 times its distance a second, about
+  what 0.04 of the distance at a keyboard's usual repeat rate gave. A tap between
+  frames counts for the next frame's time, a key's repeat adds nothing, and
+  losing the focus releases every key. The cameras change only in a drawn frame
+  and the time applied is that since the previous drawn frame, none after a
+  frame not drawn, so a window minimized with a key held does not jump on its
+  return and REN-038 stands as written. The replay's clock is not this time.
+
+- **Structures face south (REN-156, REN-157, REN-080).** The head reported on
+  2026-11-23 that buildings always face south and that a factory faces south
+  with vehicles exiting there; the renderer drew every mesh at the heading the
+  simulation holds, which for a structure is east. A unit drawn as its mesh whose
+  kind's categories hold STRUCTURE is now placed as a quarter turn places it,
+  its mesh's +z along world +z, decided where the instance list is built, so
+  the simulation is not touched and a structure's heading stays what it is.
+  The rule is the category alone, not the absence of motion: the two differ on
+  15 of the 568 installed kinds, one holding STRUCTURE and moving, fourteen
+  with no motion and no STRUCTURE, and the one that moves is drawn facing south
+  too. The markers do not change. Whether a drawn unit is the mirror image of
+  the original is not concluded here.
+
+- **The head's observations are records (REN-147, REN-080, REN-099, REN-101).**
+  Three records of what the head observed in the original sit under
+  tools/spec_eval/sim/observed/, each named by the clause that cites it:
+  REN-147.toml holds the two zoom answers of 2026-11-27 (zooming out goes
+  straight back, zooming in only moves the view toward the cursor, the copy
+  being Forged Alliance from Steam); REN-080.toml holds the word of 2026-11-23
+  that buildings always face south, given from memory for the buildings and the
+  factory; REN-099.toml holds the first look of 2026-11-29, made with the
+  original running beside the window on SCMP_012 and SCMP_016, which REN-101
+  cites too. A field the head did not state reads "not stated by the observer".
+  No clause is tested against a record, none being of the observed class. The
+  tiling rule stays provisional: the first look judged the pattern size about
+  the same and could not compare it close up, and the next look asks, as an item
+  of its own, whether the ground's pattern matches the original at the closest
+  zoom; if it does, the close removes the marking from REN-099 and from this
+  record's tiling line, and if it does not, the rule's rework is that look's
+  finding.
+- **What the second look judges of the fixes.** Whether the closest view now
+  compares with the original, the ground's pattern compared close up (the
+  tiling rule, still provisional), the cursor's share of 0.5, the feel of the
+  glide and of a held pan, and whether structures face south.
+
 ## Consequences
 
 - A later renderer unit receives decoded levels and masks without trusting a

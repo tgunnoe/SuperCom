@@ -992,7 +992,7 @@ fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() 
 
     let terrain = TerrainMesh::build(&prepared.map).expect("the map builds");
     let mut camera = Camera::for_mesh(&terrain, 1.0).expect("the camera");
-    camera.zoom(-10_000.0, ZoomSpeed::Fast);
+    camera.zoom(&terrain, -10_000.0, ZoomSpeed::Fast);
     assert!(
         close(camera.distance(), 8.0),
         "the near end: {}",
@@ -1023,6 +1023,7 @@ fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() 
     let drop = camera.target()[1] - commander[1];
     let target = camera.target();
     camera.pan(
+        &terrain,
         commander[0] - target[0],
         commander[2] - target[2] + drop / camera.pitch().tan(),
     );
@@ -1172,4 +1173,221 @@ impl Probe {
         let pixels = draw_square(renderer, camera, self.size);
         lights_around(&pixels, self.size, self.centre, 48, self.colour)
     }
+}
+
+/// The committed log's map at the near end over its median ground: with
+/// no ground within the eye's distance rising to the eye, the eye stands 8
+/// world units along the view from the ground under the screen's centre,
+/// where the camera of the base stood 36.4 from it (REN-145).
+#[test]
+fn conformance_installed_near_end_eye_stands_8_along_the_view_from_the_ground() {
+    use crate::prepare::prepare_replay;
+    use supercom_render::ZoomSpeed;
+
+    let Some(fa) = supercom_testkit::require_game() else {
+        return;
+    };
+    let scratch = crate::testing::Scratch::new("near-ground");
+    let prepared = prepare_replay(
+        Some(&fa),
+        &crate::testing::committed_log(),
+        scratch.cache_vars(),
+    );
+    assert!(prepared.is_ok(), "{:?}", prepared.as_ref().err());
+    let Ok(prepared) = prepared else { return };
+    let terrain = TerrainMesh::build(&prepared.map).expect("the map builds");
+
+    let mut sorted: Vec<f32> = terrain.positions.iter().map(|p| p[1]).collect();
+    sorted.sort_by(f32::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    // Walk the vertices in row order for the first at the median elevation
+    // whose neighbourhood of 12 cells every way lies within 0.15 of it, so
+    // that nothing near the eye rises to it and the surface under the view
+    // is the median plane.
+    let stride = usize::try_from(terrain.columns + 1).expect("the stride fits");
+    let (columns, rows) = (
+        usize::try_from(terrain.columns).expect("columns fit"),
+        usize::try_from(terrain.rows).expect("rows fit"),
+    );
+    let reach = 12;
+    let mut found = None;
+    'walk: for j in reach..rows.saturating_sub(reach) {
+        for i in reach..columns.saturating_sub(reach) {
+            if (terrain.positions[j * stride + i][1] - median).abs() > 1e-6 {
+                continue;
+            }
+            let calm = (j - reach..=j + reach).all(|row| {
+                (i - reach..=i + reach).all(|column| {
+                    (terrain.positions[row * stride + column][1] - median).abs() <= 0.15
+                })
+            });
+            if calm {
+                found = Some(terrain.positions[j * stride + i]);
+                break 'walk;
+            }
+        }
+    }
+    assert!(found.is_some(), "the map has a calm place at the median");
+    let place = found.unwrap_or([0.0; 3]);
+
+    let mut camera = Camera::for_mesh(&terrain, 16.0 / 9.0).expect("the camera");
+    camera.zoom(&terrain, -10_000.0, ZoomSpeed::Fast);
+    let target = camera.target();
+    camera.pan(&terrain, place[0] - target[0], place[2] - target[2]);
+    let eye = camera.eye();
+    let hit = camera.cursor_ground(&terrain, [640.0, 360.0], (1280, 720));
+    assert!(hit.is_some(), "the screen's centre meets the ground");
+    let hit = hit.unwrap_or([0.0; 3]);
+    let along =
+        ((eye[0] - hit[0]).powi(2) + (eye[1] - hit[1]).powi(2) + (eye[2] - hit[2]).powi(2)).sqrt();
+    assert!(
+        (along - 8.0).abs() <= 0.25,
+        "the eye stands {along} along the view from the ground, not 8 (target {:?})",
+        camera.target()
+    );
+    assert!(
+        (eye[1] - camera.target()[1] - 4.588_611).abs() <= 1e-3,
+        "the eye is 8 sin 35 over the target"
+    );
+}
+
+/// A kind of `motion` holding the categories `categories`.
+fn kind_with(id: &str, motion: MotionType, categories: &[&str]) -> (String, UnitKind) {
+    let mut kind = UnitKind {
+        id: id.to_owned(),
+        motion,
+        footprint: Some((2, 2)),
+        build_time: Some(Q::from_num(10)),
+        ..UnitKind::default()
+    };
+    kind.categories
+        .extend(categories.iter().map(|c| (*c).to_owned()));
+    (id.to_owned(), kind)
+}
+
+/// A unit drawn as its mesh whose kind holds STRUCTURE is placed as a quarter
+/// turn says, its mesh's +z along (0, 0, 1) times the scale, whatever the
+/// heading the simulation holds, the one installed kind that moves and holds
+/// it included; a kind with no motion and no STRUCTURE, and a moving kind, are
+/// placed at their headings; a structure's marker keeps its heading (REN-156).
+#[test]
+fn supercom_structures_face_south_whatever_their_heading() {
+    let kinds = BTreeMap::from([
+        kind_with("drone", MotionType::None, &[]),
+        kind_with("mover", MotionType::Land, &["MOBILE"]),
+        kind_with("strider", MotionType::Land, &["STRUCTURE"]),
+        kind_with("wall", MotionType::None, &["STRUCTURE", "DEFENSE"]),
+    ]);
+    let mesh = |kind: &str| UnitMesh {
+        kind: kind.to_owned(),
+        scale: 0.5,
+        model: small_model(0.0),
+    };
+    let meshes = Meshes::new(vec![
+        mesh("drone"),
+        mesh("mover"),
+        mesh("strider"),
+        mesh("wall"),
+    ]);
+    let terrain = ramp_mesh();
+    let list_at = |heading: f64, distance: f32| {
+        let mut state = state_of(&kinds);
+        for (n, id) in ["drone", "mover", "strider", "wall"]
+            .into_iter()
+            .enumerate()
+        {
+            let at = pos(
+                8.0 + 8.0 * f64::from(u8::try_from(n).unwrap_or(0)),
+                0.0,
+                8.0,
+            );
+            let unit = state.spawn(Army(1), id, at, hundred());
+            if let Some(entity) = state.entities.get_mut(&unit) {
+                entity.heading = heading;
+            }
+        }
+        let list = scene_instances(
+            &state,
+            &Kept::default(),
+            0.0,
+            &kinds,
+            &meshes,
+            &terrain,
+            distance,
+        );
+        assert!(list.is_ok(), "{:?}", list.as_ref().err());
+        list.unwrap_or_default()
+    };
+    // The third column of a placement is where the model's +z goes.
+    let forward = |instance: &Instance| {
+        let column = instance.transform[2];
+        [column[0], column[1], column[2]]
+    };
+    for h in [0.0_f32, 1.0, -2.5] {
+        let heading = f64::from(h);
+        let list = list_at(heading, 8.0);
+        assert_eq!(list.len(), 4);
+        // Sorted by id: drone, mover, strider, wall.
+        let along_heading = [0.5 * h.cos(), 0.0, 0.5 * h.sin()];
+        for (n, want) in [
+            (0, along_heading),
+            (1, along_heading),
+            (2, [0.0, 0.0, 0.5]),
+            (3, [0.0, 0.0, 0.5]),
+        ] {
+            assert!(
+                close3(forward(&list[n]), want),
+                "heading {heading}, unit {n}: mesh +z at {:?}, want {want:?}",
+                forward(&list[n])
+            );
+        }
+        // The same structure is the same transform at every heading.
+        assert!(close3(forward(&list[3]), forward(&list_at(0.3, 8.0)[3])));
+        // The markers keep the heading they had: the structure's marker is
+        // turned by it, its +x lying along (cos h, 0, sin h) times its size.
+        let far = list_at(heading, 309.02);
+        let size = far[3].transform[0];
+        let want = [h.cos(), 0.0, h.sin()];
+        assert!(
+            (0..3).all(|i| (size[i] - want[i] * size[0].hypot(size[2])).abs() <= 1e-3),
+            "marker turned from its heading: {size:?}"
+        );
+    }
+}
+
+/// Over the installed catalog, the rule that a kind whose categories hold
+/// STRUCTURE faces south and the marker's rule that a kind with no motion is
+/// the still marker classify 15 of the 568 kinds differently (REN-157).
+#[test]
+fn conformance_installed_structure_rule_and_marker_rule_differ_on_15_kinds() {
+    use crate::prepare::prepare_replay;
+
+    let Some(fa) = supercom_testkit::require_game() else {
+        return;
+    };
+    let scratch = crate::testing::Scratch::new("structure-census");
+    let prepared = prepare_replay(
+        Some(&fa),
+        &crate::testing::committed_log(),
+        scratch.cache_vars(),
+    );
+    assert!(prepared.is_ok(), "{:?}", prepared.as_ref().err());
+    let Ok(prepared) = prepared else { return };
+    let units = &prepared.state.world().units;
+    let differing: Vec<&str> = units
+        .values()
+        .filter(|kind| kind.categories.contains("STRUCTURE") != (kind.motion == MotionType::None))
+        .map(|kind| kind.id.as_str())
+        .collect();
+    let (moving, still): (Vec<&str>, Vec<&str>) = differing.iter().partition(|id| {
+        units
+            .get(**id)
+            .is_some_and(|k| k.motion != MotionType::None)
+    });
+    assert_eq!(units.len(), 568, "the catalog holds every installed kind");
+    assert_eq!(
+        (differing.len(), moving.len(), still.len()),
+        (15, 1, 14),
+        "differing {differing:?}"
+    );
 }
