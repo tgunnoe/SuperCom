@@ -166,6 +166,17 @@ uff0006 (the renderer refused the pair: the pair is refused)"
         Some("supercom: 1 unit kind drawn untextured: uaa0001 (family Seraphim is not recorded)")
     );
     assert_eq!(notice(&[]), None, "no notice for none");
+    // A kind is textured only when both files were read and decoded: one
+    // file ready and an accepted hand-over is still untextured.
+    let one_file = Attempt {
+        kind: "ugg0007".to_owned(),
+        family: Ok("Unit".to_owned()),
+        files: vec![Fetch::Ready],
+        handover: Some(Ok(())),
+    };
+    let decision = decide(&[one_file]);
+    assert!(decision.textured.is_empty(), "{decision:?}");
+    assert_eq!(decision.untextured.len(), 1);
 }
 
 /// A one-level DXT1 file of 4 by 4 texels.
