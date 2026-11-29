@@ -125,10 +125,10 @@ fn narrow(seconds: f64) -> f32 {
     seconds as f32
 }
 
-/// Applies a drawn frame's inputs and elapsed time to the goal: each wheel
-/// input in order, with the ray of a cursor taken from the drawn camera, then
-/// Home, then the held pan keys for `seconds`, which is none when no time has
-/// passed that counts.
+/// Applies a drawn frame's inputs and elapsed time to the goal: each input in
+/// the order it arrived, a wheel's with the ray of its cursor taken from the
+/// drawn camera and Home's as the strategic view, then the held pan keys for
+/// `seconds`, which is none when no time has passed that counts.
 pub fn apply_frame(
     goal: &mut Camera,
     drawn: &Camera,

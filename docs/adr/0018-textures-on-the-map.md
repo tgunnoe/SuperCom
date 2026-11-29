@@ -279,7 +279,8 @@ target on the plane at the map's highest point, which at the closest zoom
 left the eye 36.4 world units along the view from the ground over the
 committed log's map and 43.1 at the median over the 60 installed maps, where
 the design intends 8; the head's first look could not compare the ground
-close up, since this program's zoom did not come in as far as the original's.
+close up for want of zoom, and the head's words do not say which window zooms in
+less.
 The clauses are REN-009, REN-014, REN-036, REN-141, REN-142, REN-143, REN-144,
 REN-145, REN-146, REN-147, REN-148, REN-149, REN-150, REN-151, REN-152,
 REN-153, REN-154, REN-155, REN-156, and REN-157 of docs/specs/render.md; this section records each choice
@@ -305,7 +306,10 @@ and its ground.
   radius is a query of the mesh that never answers below the surface and no
   higher than the highest vertex of the cells the disc touches, so the
   clearance is never short and the answer costs one pass over those cells,
-  with the map's highest vertex as the early answer. The clearance of 1 is this
+  with the map's highest vertex as the early answer. The query runs for the
+  drawn camera in every drawn frame, and between the two ends of the zoom its
+  disc can reach most of a map's cells, so its cost grows with the map's area;
+  whether it needs a faster form is open. The clearance of 1 is this
   project's choice.
 - **The near plane follows (REN-014, REN-144).** A vertex within the eye's
   radius is at least the lesser of the eye's clearance and the radius away, and
@@ -325,7 +329,7 @@ and its ground.
 - **Zooming in moves toward the cursor (REN-146, REN-147, REN-148).** The head
   observed that the original's zoom in only moves the view toward the cursor
   and that zooming out goes straight back. The ray from the drawn camera's eye
-  through the cursor's pixel meets the drawn surface within 0.01; a step toward
+  through the cursor's pixel finds the drawn surface as REN-146 states; a step toward
   the near end moves the goal's target toward that point by 0.5 of the share of
   the distance the step covers, then the clamp of REN-013 applies. The share
   is strictly between 0 and 1 so the point drifts toward the screen's centre

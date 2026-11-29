@@ -1,4 +1,4 @@
-//! Window input as the binary's own small type, and its effect on the camera.
+//! Window input as the binary's own small types: the inputs the cameras act on, and what a physical key stands for.
 
 use winit::event::MouseScrollDelta;
 use winit::keyboard::KeyCode;
