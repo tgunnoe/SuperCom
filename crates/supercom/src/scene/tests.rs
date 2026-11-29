@@ -957,10 +957,12 @@ fn lights_around(
 }
 
 /// Whole path at the near end of the zoom: over the first commander of the
-/// committed log's start state, the frame shows its mesh lit in its army's
-/// colour: pixels of that colour times a light that varies across the mesh
-/// from the ambient share to full; the same frame with the commander drawn
-/// flat, or not at all, or in the other army's colour, shows no such thing.
+/// committed log's start state, after the unit textures' step has textured
+/// all five kinds with no notice, the commander's window differs, by more
+/// than 2 in 255 in some channel, from the untextured, flat, and removed
+/// frames at at least 900 pixels and from the other army's colour at 100 to
+/// 400, and holds at least 150 pixels of the army's colour times a light
+/// (REN-090).
 #[test]
 fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() {
     use crate::prepare::prepare_replay;
@@ -1133,8 +1135,6 @@ struct Probe {
 }
 
 impl Probe {
-    /// Draws `instances` and returns the lights of the pixels around the
-    /// expected pixel that read as the colour times a light.
     /// Draws `instances` and returns the pixels of the window around the
     /// expected pixel, row by row.
     fn pixels(
@@ -1158,6 +1158,8 @@ impl Probe {
         window
     }
 
+    /// Draws `instances` and returns the lights of the pixels around the
+    /// expected pixel that read as the colour times a light.
     fn lights(
         &self,
         renderer: &mut supercom_render::Renderer,
