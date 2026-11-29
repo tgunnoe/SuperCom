@@ -66,21 +66,24 @@ fn supercom_unit_mesh_model_cases() {
     let model = model_of_mesh(&quad_mesh());
     assert_eq!(
         model,
-        model_of(
-            &[
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                [1.0, -10.284, 1.0]
-            ],
-            &[
-                [0.0, 1.0, 0.0],
-                [0.0, 0.6, 0.8],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0]
-            ],
-            &[0, 1, 2, 2, 1, 3]
-        )
+        Model {
+            coordinates: vec![[0.25, 0.5]; 4],
+            ..model_of(
+                &[
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, -10.284, 1.0]
+                ],
+                &[
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.6, 0.8],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0]
+                ],
+                &[0, 1, 2, 2, 1, 3]
+            )
+        }
     );
 
     // The widest index a u16 holds stays itself.
@@ -90,7 +93,7 @@ fn supercom_unit_mesh_model_cases() {
     );
     assert_eq!(model_of_mesh(&wide).indices, vec![0, 65_534, 65_535]);
 
-    // Bones, tangents, binormals, texture coordinates, and bone indices are
+    // Bones, tangents, binormals, second coordinate pairs, and bone indices are
     // never read: a mesh that differs only in them gives the same model.
     let mut other = quad_mesh();
     other.bones.push(supercom_scm::Bone {
@@ -103,7 +106,6 @@ fn supercom_unit_mesh_model_cases() {
     for vertex in &mut other.vertices {
         vertex.tangent = [-1.0, -2.0, -3.0];
         vertex.binormal = [4.0, 5.0, 6.0];
-        vertex.uv0 = [0.9, 0.8];
         vertex.uv1 = [0.7, 0.6];
         vertex.bone_indices = [1, 1, 1, 1];
     }
@@ -548,7 +550,7 @@ fn supercom_binary_names_no_faction() {
     // file that defines it, a second beside it is not, the same literal in
     // another file is not, and neither is a longer one or another faction.
     let list = "pub const FAMILIES: [&str; 2] = [\"Unit\", \"Aeon\"];\n";
-    assert!(faction_literals(list, true).is_empty());
+    assert_eq!(faction_literals(list, true), Vec::<String>::new());
     let second = format!("{list}const OTHER: &str = \"Aeon\";\n");
     assert_eq!(faction_literals(&second, true), ["Aeon"]);
     assert_eq!(faction_literals(list, false), ["Aeon"]);

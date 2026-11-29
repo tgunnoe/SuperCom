@@ -335,13 +335,8 @@ fn conformance_gpu_unit_textures_step_hands_the_renderer_each_pair() {
         .expect("the set uploads");
     let both = |path: &str| match path {
         "units/udd0004/udd0004_unit.bp" => Ok(blueprint_text(Some("Unit"))),
-        other => files(other).or_else(|_| {
-            if other.ends_with("udd0004_albedo.dds") || other.ends_with("udd0004_specteam.dds") {
-                Ok(dds())
-            } else {
-                Err(format!("no such file {other}"))
-            }
-        }),
+        "units/udd0004/udd0004_albedo.dds" | "units/udd0004/udd0004_specteam.dds" => Ok(dds()),
+        other => files(other),
     };
     let outcome = texture_units(&meshes, &mut |path| both(path), &mut renderer);
     assert_eq!(outcome.decision.textured, ["ubb0002"]);
@@ -391,7 +386,10 @@ fn conformance_unit_textures_installed_read_only_what_is_drawn() {
         let mounted = started.elapsed();
         let mut textures = Vec::new();
         let mut read = |path: &str| {
-            if path.ends_with(".dds") {
+            if std::path::Path::new(path)
+                .extension()
+                .is_some_and(|e| e == "dds")
+            {
                 textures.push(path.to_owned());
             }
             vfs.read(path).map_err(|error| error.to_string())

@@ -13,6 +13,7 @@ use crate::pacing::{Pace, pace};
 use crate::prepare::Prepared;
 use crate::scene::scene_instances;
 use crate::stepping::{Verdict, may_step, summary_line, verdict};
+use crate::unit_textures::{notice, texture_units};
 use crate::units::Meshes;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
@@ -382,7 +383,7 @@ fn set_scene(replaying: &Replaying, gfx: &mut Gfx) -> Result<(), RunError> {
 fn build(
     event_loop: &ActiveEventLoop,
     map: &Map,
-    source: Source,
+    mut source: Source,
     meshes: Option<&Meshes>,
 ) -> Result<Gfx, RunError> {
     let attributes = Window::default_attributes()
@@ -405,7 +406,7 @@ fn build(
         surface.renderer.backend(),
         surface.format
     );
-    load(map, source, &mut surface.renderer)?;
+    load(map, &mut source, &mut surface.renderer)?;
     let mesh = TerrainMesh::build(map)?;
     let water = WaterPlane::from_map(map);
     let size = window.inner_size();
@@ -413,6 +414,10 @@ fn build(
     surface.renderer.upload(&mesh, water.as_ref())?;
     if let Some(meshes) = meshes {
         surface.renderer.upload_models(&meshes.model_set())?;
+        let outcome = texture_units(meshes, &mut |path| source.read(path), &mut surface.renderer);
+        if let Some(text) = notice(&outcome.decision.untextured) {
+            eprintln!("{text}");
+        }
     }
     Ok(Gfx {
         window,

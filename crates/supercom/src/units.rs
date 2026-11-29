@@ -48,6 +48,14 @@ impl Meshes {
             .map(|mesh| (MARKER_COUNT + place, mesh))
     }
 
+    /// The resolved kinds with their index in the model set, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (usize, &UnitMesh)> {
+        self.meshes
+            .iter()
+            .enumerate()
+            .map(|(place, mesh)| (MARKER_COUNT + place, mesh))
+    }
+
     /// The set the renderer uploads once: the four markers, then one model
     /// per resolved kind in the order this set holds them.
     #[must_use]
@@ -71,13 +79,13 @@ impl Meshes {
 }
 
 /// The model of `mesh`: the stored positions, the stored normals, and the
-/// indices widened to 32 bits. Nothing else of the mesh is read: not its
-/// bones, their inverse matrices, the tangents, the binormals, or the
-/// texture coordinates.
+/// first texture coordinate pairs, and the indices widened to 32 bits. Nothing
+/// else of the mesh is read: not its bones, their inverse matrices, the
+/// tangents, the binormals, or the second coordinate pairs.
 #[must_use]
 pub fn model_of_mesh(mesh: &Mesh) -> Model {
     Model {
-        coordinates: Vec::new(),
+        coordinates: mesh.vertices.iter().map(|v| v.uv0).collect(),
         positions: mesh.vertices.iter().map(|v| v.position).collect(),
         normals: mesh.vertices.iter().map(|v| v.normal).collect(),
         indices: mesh.indices.iter().map(|&i| u32::from(i)).collect(),
