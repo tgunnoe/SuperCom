@@ -1,14 +1,10 @@
 //! Window input as the binary's own small type, and its effect on the camera.
 
-use supercom_render::{Camera, ZoomSpeed};
 use winit::event::MouseScrollDelta;
 use winit::keyboard::KeyCode;
 
 /// Pixels of a pixel-delta wheel that make one line.
 pub const PIXELS_PER_LINE: f32 = 40.0;
-
-/// The share of the camera's distance one pan key press moves the target.
-pub const PAN_FRACTION: f32 = 0.04;
 
 /// A pan direction on the map.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,7 +19,7 @@ pub enum Direction {
     East,
 }
 
-/// One input the camera or the window acts on.
+/// One input the cameras act on, applied in a drawn frame's step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input {
     /// The wheel turned; a positive line count means away from the user.
@@ -32,8 +28,18 @@ pub enum Input {
         lines: f32,
         /// Whether shift was held.
         fast: bool,
+        /// The cursor's pixel in the frame when the wheel turned, or none
+        /// when the window knew no cursor position.
+        cursor: Option<[f32; 2]>,
     },
-    /// A pan key.
+    /// The strategic view key.
+    Strategic,
+}
+
+/// What a physical key stands for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Key {
+    /// A pan key, held to move the goal.
     Pan(Direction),
     /// The strategic view key.
     Strategic,
@@ -41,23 +47,24 @@ pub enum Input {
     Close,
 }
 
-/// What the window does after an input.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Flow {
-    /// Keep running.
-    Continue,
-    /// Close the window.
-    Close,
-}
-
-/// The input for a wheel event.
+/// The input for a wheel event with the cursor at `cursor`.
 #[must_use]
-pub fn wheel_input(delta: MouseScrollDelta, fast: bool) -> Input {
+pub fn wheel_input(delta: MouseScrollDelta, fast: bool, cursor: Option<[f32; 2]>) -> Input {
     let lines = match delta {
         MouseScrollDelta::LineDelta(_, y) => y,
         MouseScrollDelta::PixelDelta(position) => narrow(position.y) / PIXELS_PER_LINE,
     };
-    Input::Wheel { lines, fast }
+    Input::Wheel {
+        lines,
+        fast,
+        cursor,
+    }
+}
+
+/// A cursor position in physical pixels as the pair the cameras take.
+#[must_use]
+pub fn cursor_pixel(position: winit::dpi::PhysicalPosition<f64>) -> [f32; 2] {
+    [narrow(position.x), narrow(position.y)]
 }
 
 /// A pixel offset as `f32`; a touchpad's offsets are far inside its range.
@@ -69,47 +76,18 @@ fn narrow(pixels: f64) -> f32 {
     pixels as f32
 }
 
-/// The input a physical key stands for, if any.
+/// What a physical key stands for, if anything.
 #[must_use]
-pub fn key_input(code: KeyCode) -> Option<Input> {
+pub fn key_input(code: KeyCode) -> Option<Key> {
     Some(match code {
-        KeyCode::KeyW | KeyCode::ArrowUp => Input::Pan(Direction::North),
-        KeyCode::KeyS | KeyCode::ArrowDown => Input::Pan(Direction::South),
-        KeyCode::KeyA | KeyCode::ArrowLeft => Input::Pan(Direction::West),
-        KeyCode::KeyD | KeyCode::ArrowRight => Input::Pan(Direction::East),
-        KeyCode::Home => Input::Strategic,
-        KeyCode::Escape => Input::Close,
+        KeyCode::KeyW | KeyCode::ArrowUp => Key::Pan(Direction::North),
+        KeyCode::KeyS | KeyCode::ArrowDown => Key::Pan(Direction::South),
+        KeyCode::KeyA | KeyCode::ArrowLeft => Key::Pan(Direction::West),
+        KeyCode::KeyD | KeyCode::ArrowRight => Key::Pan(Direction::East),
+        KeyCode::Home => Key::Strategic,
+        KeyCode::Escape => Key::Close,
         _ => return None,
     })
-}
-
-/// Applies `input` to `camera`.
-pub fn apply_input(camera: &mut Camera, input: Input) -> Flow {
-    match input {
-        Input::Wheel { lines, fast } => {
-            let speed = if fast {
-                ZoomSpeed::Fast
-            } else {
-                ZoomSpeed::Normal
-            };
-            // The camera's positive steps zoom out; a wheel turned away
-            // from the user zooms in.
-            camera.zoom(-lines, speed);
-        }
-        Input::Pan(direction) => {
-            let step = PAN_FRACTION * camera.distance();
-            let (dx, dz) = match direction {
-                Direction::North => (0.0, -step),
-                Direction::South => (0.0, step),
-                Direction::West => (-step, 0.0),
-                Direction::East => (step, 0.0),
-            };
-            camera.pan(dx, dz);
-        }
-        Input::Strategic => camera.go_strategic(),
-        Input::Close => return Flow::Close,
-    }
-    Flow::Continue
 }
 
 #[cfg(test)]

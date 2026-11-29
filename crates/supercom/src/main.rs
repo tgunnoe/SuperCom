@@ -18,6 +18,7 @@ mod input;
 mod interp;
 mod mapfile;
 mod markers;
+mod motion;
 mod pacing;
 mod plan;
 mod prepare;

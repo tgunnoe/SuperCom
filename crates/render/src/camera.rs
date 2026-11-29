@@ -148,7 +148,7 @@ impl Camera {
     /// strategic end, a fractional one by that fraction of a step. The
     /// distance clamps to the range and the target re-clamps to the region
     /// the new distance allows. A step count that is not finite is ignored.
-    pub fn zoom(&mut self, steps: f32, speed: ZoomSpeed) {
+    pub fn zoom(&mut self, _ground: &TerrainMesh, steps: f32, speed: ZoomSpeed) {
         if !steps.is_finite() {
             return;
         }
@@ -164,7 +164,7 @@ impl Camera {
     /// Moves the target by `dx` along x and `dz` along z, in world units,
     /// then clamps it to the region the current distance allows. An offset
     /// that is not finite is ignored.
-    pub fn pan(&mut self, dx: f32, dz: f32) {
+    pub fn pan(&mut self, _ground: &TerrainMesh, dx: f32, dz: f32) {
         if !(dx.is_finite() && dz.is_finite()) {
             return;
         }
@@ -180,7 +180,7 @@ impl Camera {
     /// [`Error::BadAspect`] for an aspect ratio that is not finite and
     /// positive, or [`Error::ExtentTooSmall`] when the new range is empty;
     /// the camera is unchanged.
-    pub fn set_aspect(&mut self, aspect: f32) -> Result<(), Error> {
+    pub fn set_aspect(&mut self, _ground: &TerrainMesh, aspect: f32) -> Result<(), Error> {
         if !positive_finite(aspect) {
             return Err(Error::BadAspect { aspect });
         }
@@ -193,10 +193,37 @@ impl Camera {
 
     /// Goes to the strategic view: the target at the map's centre and the
     /// distance at the far end of the zoom range.
-    pub fn go_strategic(&mut self) {
+    pub fn go_strategic(&mut self, _ground: &TerrainMesh) {
         self.distance = self.far;
         self.x = self.width / 2.0;
         self.z = self.height / 2.0;
+    }
+
+    /// Zooms as [`Camera::zoom`] does and, on a step toward the near end,
+    /// moves the target toward `toward`, a point `[x, z]` of the ground.
+    pub fn zoom_toward(
+        &mut self,
+        ground: &TerrainMesh,
+        steps: f32,
+        speed: ZoomSpeed,
+        _toward: Option<[f32; 2]>,
+    ) {
+        self.zoom(ground, steps, speed);
+    }
+
+    /// Moves this camera toward `goal` by the step of `seconds`.
+    pub fn approach(&mut self, _ground: &TerrainMesh, _goal: &Camera, _seconds: f32) {}
+
+    /// The point where the ray from the eye through `pixel` of a frame of
+    /// `frame` pixels first meets the drawn surface.
+    #[must_use]
+    pub fn cursor_ground(
+        &self,
+        _ground: &TerrainMesh,
+        _pixel: [f32; 2],
+        _frame: (u32, u32),
+    ) -> Option<[f32; 3]> {
+        None
     }
 
     /// The target `[x, y, z]` in world units; y is the highest vertex

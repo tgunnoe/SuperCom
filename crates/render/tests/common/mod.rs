@@ -178,16 +178,30 @@ pub fn projects_inside(m: &[[f32; 4]; 4], p: [f32; 3], tol: f32) -> bool {
 }
 
 /// Moves the camera to distance `d` by fractional normal steps.
-pub fn set_distance(camera: &mut Camera, d: f32) {
+pub fn set_distance(camera: &mut Camera, ground: &TerrainMesh, d: f32) {
     let (near, far) = camera.zoom_range();
     let steps = (d - camera.distance()) / (0.02 * (far - near));
-    camera.zoom(steps, supercom_render::ZoomSpeed::Normal);
+    camera.zoom(ground, steps, supercom_render::ZoomSpeed::Normal);
 }
 
 /// Pans so the target requests `(x, z)`.
-pub fn pan_to(camera: &mut Camera, x: f32, z: f32) {
+pub fn pan_to(camera: &mut Camera, ground: &TerrainMesh, x: f32, z: f32) {
     let t = camera.target();
-    camera.pan(x - t[0], z - t[2]);
+    camera.pan(ground, x - t[0], z - t[2]);
+}
+
+/// A mesh over `width` by `height` world units that is flat at `lowest`
+/// except for one vertex at `highest` in the north-west corner, so its
+/// elevations run from `lowest` to `highest`.
+pub fn mesh_over(width: f32, height: f32, lowest: i16, highest: i16) -> TerrainMesh {
+    ok(TerrainMesh::build(&grid_map(
+        8,
+        8,
+        width,
+        height,
+        1.0,
+        |i, j| if (i, j) == (0, 0) { highest } else { lowest },
+    )))
 }
 
 pub fn finite_matrix(m: &[[f32; 4]; 4]) -> bool {

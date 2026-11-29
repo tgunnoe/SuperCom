@@ -992,7 +992,7 @@ fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() 
 
     let terrain = TerrainMesh::build(&prepared.map).expect("the map builds");
     let mut camera = Camera::for_mesh(&terrain, 1.0).expect("the camera");
-    camera.zoom(-10_000.0, ZoomSpeed::Fast);
+    camera.zoom(&terrain, -10_000.0, ZoomSpeed::Fast);
     assert!(
         close(camera.distance(), 8.0),
         "the near end: {}",
@@ -1023,6 +1023,7 @@ fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() 
     let drop = camera.target()[1] - commander[1];
     let target = camera.target();
     camera.pan(
+        &terrain,
         commander[0] - target[0],
         commander[2] - target[2] + drop / camera.pitch().tan(),
     );
@@ -1172,4 +1173,80 @@ impl Probe {
         let pixels = draw_square(renderer, camera, self.size);
         lights_around(&pixels, self.size, self.centre, 48, self.colour)
     }
+}
+
+/// The committed log's map at the near end over its median ground: with
+/// no ground within the eye's distance rising to the eye, the eye stands 8
+/// world units along the view from the ground under the screen's centre,
+/// where the camera of the base stood 36.4 from it (REN-145).
+#[test]
+fn conformance_installed_near_end_eye_stands_8_along_the_view_from_the_ground() {
+    use crate::prepare::prepare_replay;
+    use supercom_render::ZoomSpeed;
+
+    let Some(fa) = supercom_testkit::require_game() else {
+        return;
+    };
+    let scratch = crate::testing::Scratch::new("near-ground");
+    let prepared = prepare_replay(
+        Some(&fa),
+        &crate::testing::committed_log(),
+        scratch.cache_vars(),
+    );
+    assert!(prepared.is_ok(), "{:?}", prepared.as_ref().err());
+    let Ok(prepared) = prepared else { return };
+    let terrain = TerrainMesh::build(&prepared.map).expect("the map builds");
+
+    let mut sorted: Vec<f32> = terrain.positions.iter().map(|p| p[1]).collect();
+    sorted.sort_by(f32::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    // Walk the vertices in row order for the first at the median elevation
+    // whose neighbourhood of 12 cells every way lies within 0.15 of it, so
+    // that nothing near the eye rises to it and the surface under the view
+    // is the median plane.
+    let stride = usize::try_from(terrain.columns + 1).expect("the stride fits");
+    let (columns, rows) = (
+        usize::try_from(terrain.columns).expect("columns fit"),
+        usize::try_from(terrain.rows).expect("rows fit"),
+    );
+    let reach = 12;
+    let mut found = None;
+    'walk: for j in reach..rows.saturating_sub(reach) {
+        for i in reach..columns.saturating_sub(reach) {
+            if (terrain.positions[j * stride + i][1] - median).abs() > 1e-6 {
+                continue;
+            }
+            let calm = (j - reach..=j + reach).all(|row| {
+                (i - reach..=i + reach).all(|column| {
+                    (terrain.positions[row * stride + column][1] - median).abs() <= 0.15
+                })
+            });
+            if calm {
+                found = Some(terrain.positions[j * stride + i]);
+                break 'walk;
+            }
+        }
+    }
+    assert!(found.is_some(), "the map has a calm place at the median");
+    let place = found.unwrap_or([0.0; 3]);
+
+    let mut camera = Camera::for_mesh(&terrain, 16.0 / 9.0).expect("the camera");
+    camera.zoom(&terrain, -10_000.0, ZoomSpeed::Fast);
+    let target = camera.target();
+    camera.pan(&terrain, place[0] - target[0], place[2] - target[2]);
+    let eye = camera.eye();
+    let hit = camera.cursor_ground(&terrain, [640.0, 360.0], (1280, 720));
+    assert!(hit.is_some(), "the screen's centre meets the ground");
+    let hit = hit.unwrap_or([0.0; 3]);
+    let along =
+        ((eye[0] - hit[0]).powi(2) + (eye[1] - hit[1]).powi(2) + (eye[2] - hit[2]).powi(2)).sqrt();
+    assert!(
+        (along - 8.0).abs() <= 0.25,
+        "the eye stands {along} along the view from the ground, not 8 (target {:?})",
+        camera.target()
+    );
+    assert!(
+        (eye[1] - camera.target()[1] - 4.588_611).abs() <= 1e-3,
+        "the eye is 8 sin 35 over the target"
+    );
 }

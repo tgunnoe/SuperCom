@@ -7,8 +7,9 @@
 use crate::error::RunError;
 use crate::frame::{FramePlan, Progress, Step, frame_plan};
 use crate::ground::{Source, load};
-use crate::input::{Flow, Input, apply_input, key_input, wheel_input};
+use crate::input::{Input, Key, cursor_pixel, key_input, wheel_input};
 use crate::interp::Kept;
+use crate::motion::{Clock, Held, KeyChange, apply_frame, glide, key_change, set_aspects};
 use crate::pacing::{Pace, pace};
 use crate::prepare::Prepared;
 use crate::scene::scene_instances;
@@ -226,7 +227,10 @@ enum Acquired {
 struct Gfx {
     window: Arc<Window>,
     surface: SurfaceRenderer,
-    camera: Camera,
+    /// The camera the input moves.
+    goal: Camera,
+    /// The camera that is drawn, gliding to the goal.
+    drawn: Camera,
     mesh: TerrainMesh,
     configured: Option<(u32, u32)>,
     aspect_reported: bool,
@@ -287,6 +291,15 @@ struct App {
     progress: Progress,
     gfx: Option<Gfx>,
     shift: bool,
+    /// The cursor's pixel in the window, none until it moves into it and
+    /// after it leaves.
+    cursor: Option<[f32; 2]>,
+    /// The pan keys held now and those tapped since the last drawn frame.
+    held: Held,
+    /// The wheel and strategic inputs since the last drawn frame.
+    pending: Vec<Input>,
+    clock: Clock,
+    epoch: Instant,
     outcome: Option<Result<Outcome, RunError>>,
     replay: Option<Replaying>,
 }
@@ -308,6 +321,11 @@ pub fn run(
         progress: Progress::new(frames),
         gfx: None,
         shift: false,
+        cursor: None,
+        held: Held::default(),
+        pending: Vec::new(),
+        clock: Clock::default(),
+        epoch: Instant::now(),
         outcome: None,
         replay: None,
     };
@@ -346,6 +364,11 @@ pub fn run_replay(
         progress: Progress::new(frames),
         gfx: None,
         shift: false,
+        cursor: None,
+        held: Held::default(),
+        pending: Vec::new(),
+        clock: Clock::default(),
+        epoch: Instant::now(),
         outcome: None,
         replay: Some(Replaying {
             play: Play::new(state, replay, meshes),
@@ -369,7 +392,7 @@ fn set_scene(replaying: &Replaying, gfx: &mut Gfx) -> Result<(), RunError> {
         &state.world().units,
         replaying.play.meshes(),
         &gfx.mesh,
-        gfx.camera.distance(),
+        gfx.drawn.distance(),
     )?;
     gfx.surface.renderer.set_instances(&list)?;
     Ok(())
@@ -410,7 +433,7 @@ fn build(
     let mesh = TerrainMesh::build(map)?;
     let water = WaterPlane::from_map(map);
     let size = window.inner_size();
-    let camera = Camera::for_mesh(&mesh, crate::frame::aspect((size.width, size.height)))?;
+    let goal = Camera::for_mesh(&mesh, crate::frame::aspect((size.width, size.height)))?;
     surface.renderer.upload(&mesh, water.as_ref())?;
     if let Some(meshes) = meshes {
         surface.renderer.upload_models(&meshes.model_set())?;
@@ -422,7 +445,8 @@ fn build(
     Ok(Gfx {
         window,
         surface,
-        camera,
+        goal,
+        drawn: goal,
         mesh,
         configured: None,
         aspect_reported: false,
@@ -440,16 +464,6 @@ impl App {
             self.outcome = Some(result);
         }
         event_loop.exit();
-    }
-
-    fn input(&mut self, event_loop: &ActiveEventLoop, input: Input) {
-        let Some(gfx) = self.gfx.as_mut() else {
-            return;
-        };
-        match apply_input(&mut gfx.camera, input) {
-            Flow::Close => self.finish(event_loop, Ok(Outcome::Closed)),
-            Flow::Continue => gfx.window.request_redraw(),
-        }
     }
 
     /// Counts a frame that did not present, or ends the run after too many.
@@ -476,10 +490,11 @@ impl App {
         let inner = gfx.window.inner_size();
         let size = (inner.width, inner.height);
         let FramePlan::Draw { configure, aspect } = frame_plan(size, gfx.configured) else {
+            self.clock.skipped();
             return;
         };
         if configure {
-            if let Err(error) = gfx.camera.set_aspect(aspect)
+            if let Err(error) = set_aspects(&mut gfx.goal, &mut gfx.drawn, &gfx.mesh, aspect)
                 && !gfx.aspect_reported
             {
                 gfx.aspect_reported = true;
@@ -507,6 +522,19 @@ impl App {
                 Err(error) => return self.finish(event_loop, Err(error.into())),
             }
         }
+        let seconds = self.clock.drawn(self.epoch.elapsed().as_secs_f64());
+        let inputs = std::mem::take(&mut self.pending);
+        apply_frame(
+            &mut gfx.goal,
+            &gfx.drawn,
+            &gfx.mesh,
+            size,
+            &inputs,
+            self.held,
+            seconds,
+        );
+        self.held = self.held.frame_over();
+        glide(&mut gfx.drawn, &gfx.goal, &gfx.mesh, seconds);
         if let Some(replaying) = self.replay.as_mut()
             && let Err(error) = replaying.advance()
         {
@@ -541,7 +569,7 @@ impl App {
                 {
                     return self.finish(event_loop, Err(error));
                 }
-                let drawn = gfx.surface.renderer.draw(&gfx.camera, &view, size);
+                let drawn = gfx.surface.renderer.draw(&gfx.drawn, &view, size);
                 let surface = &gfx.surface;
                 let shown = drawn.and_then(|()| {
                     surface
@@ -601,14 +629,34 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.shift = modifiers.state().shift_key();
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                self.input(event_loop, wheel_input(delta, self.shift));
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = Some(cursor_pixel(position));
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+            WindowEvent::CursorLeft { .. } => self.cursor = None,
+            WindowEvent::Focused(false) => {
+                self.held = self.held.after(KeyChange::FocusLost);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.pending
+                    .push(wheel_input(delta, self.shift, self.cursor));
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let pressed = event.state == ElementState::Pressed;
                 if let PhysicalKey::Code(code) = event.physical_key
-                    && let Some(input) = key_input(code)
+                    && let Some(key) = key_input(code)
                 {
-                    self.input(event_loop, input);
+                    match key {
+                        Key::Pan(direction) => {
+                            self.held =
+                                self.held
+                                    .after(key_change(event.state, event.repeat, direction));
+                        }
+                        Key::Strategic if pressed && !event.repeat => {
+                            self.pending.push(Input::Strategic);
+                        }
+                        Key::Close if pressed => self.finish(event_loop, Ok(Outcome::Closed)),
+                        Key::Strategic | Key::Close => {}
+                    }
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(event_loop),

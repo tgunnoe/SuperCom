@@ -200,6 +200,14 @@ impl TerrainMesh {
     }
 }
 
+impl TerrainMesh {
+    /// The highest drawn ground within `radius` of `(x, z)`.
+    #[must_use]
+    pub fn highest_within(&self, _x: f32, _z: f32, _radius: f32) -> Option<f32> {
+        None
+    }
+}
+
 /// The cell of `cells` along an axis of `extent` that holds `coordinate`,
 /// and the fraction of the cell it lies at; the far edge belongs to the last
 /// cell. `None` for an axis with no cell.

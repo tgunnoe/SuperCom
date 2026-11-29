@@ -693,7 +693,7 @@ fn conformance_gpu_north_is_up_and_east_is_right_at_both_zoom_ends() {
     let size = (160, 160);
     let far = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
     let mut near_end = far;
-    near_end.zoom(-1000.0, ZoomSpeed::Normal);
+    near_end.zoom(&mesh, -1000.0, ZoomSpeed::Normal);
     // The near end is 8 world units: at the old 40 this fixture would pass
     // too, so the end is asserted before any pixel is read.
     assert!(
@@ -703,7 +703,7 @@ fn conformance_gpu_north_is_up_and_east_is_right_at_both_zoom_ends() {
     );
     // Ten units north puts the centre row on the rise and the top of the
     // frame on the shelf's foot.
-    near_end.pan(0.0, -10.0);
+    near_end.pan(&mesh, 0.0, -10.0);
     for (name, camera) in [("far", far), ("near", near_end)] {
         let frame = draw_frame(&mut renderer, &camera, size, &format!("orientation-{name}"));
         let column = frame.column_span(80);
@@ -1812,7 +1812,7 @@ fn conformance_gpu_an_empty_instance_list_leaves_the_picture_unchanged() {
     let mesh = scene(&mut renderer, &east_ramp(), true);
     let strategic = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
     let mut close_up = strategic;
-    close_up.zoom(-1000.0, ZoomSpeed::Normal);
+    close_up.zoom(&mesh, -1000.0, ZoomSpeed::Normal);
     for (name, camera, size) in [
         ("strategic", strategic, (160, 120)),
         ("close", close_up, (96, 96)),
