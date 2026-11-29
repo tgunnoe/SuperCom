@@ -1976,6 +1976,10 @@ fn render_near_plane_is_half_cos_t_times_the_clearance() {
 
 // REN-145
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one test pins the ray over every frame and surface the clause names"
+)]
 fn render_cursor_ray_meets_the_drawn_surface_within_a_hundredth() {
     let flat = map_with(2, 2, |_, _| None);
     let camera = camera_at(&flat, 1.0, 8.0, 64.0, 64.0);
