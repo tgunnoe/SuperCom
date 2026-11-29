@@ -1662,6 +1662,10 @@ fn camera_at(mesh: &TerrainMesh, aspect: f32, d: f32, x: f32, z: f32) -> Camera 
 
 // REN-141
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one test pins both sides of the query on every literal grid its clause names"
+)]
 fn render_highest_within_bounds_the_surface_by_the_cells_touched() {
     // 4 by 4 cells of 10 units; the centre vertex (2, 2) at 30, the corner
     // (0, 0) at 7, every other vertex at 0.
@@ -1774,6 +1778,42 @@ fn render_highest_within_bounds_the_surface_by_the_cells_touched() {
         },
     )));
     assert_eq!(west.highest_within(25.0, 5.0, 9.0), Some(50.0), "west edge");
+
+    // A cell the disc meets only on its west or north edge counts: on 4 by 1
+    // cells of one unit with the vertex column 1 at 10, the disc of 0.5 about
+    // (2.5, 0.5) reaches x = 2 and so the cell from 1 to 2; and on 1 by 4
+    // cells with the vertex row 1 at 10, the disc about (0.5, 2.5) reaches
+    // z = 2 and so the cell from 1 to 2.
+    let along_x = ok(TerrainMesh::build(&grid_map(
+        4,
+        1,
+        4.0,
+        1.0,
+        1.0,
+        |i, _| {
+            if i == 1 { 10 } else { 0 }
+        },
+    )));
+    assert_eq!(
+        along_x.highest_within(2.5, 0.5, 0.5),
+        Some(10.0),
+        "west edge"
+    );
+    let along_z = ok(TerrainMesh::build(&grid_map(
+        1,
+        4,
+        1.0,
+        4.0,
+        1.0,
+        |_, j| {
+            if j == 1 { 10 } else { 0 }
+        },
+    )));
+    assert_eq!(
+        along_z.highest_within(0.5, 2.5, 0.5),
+        Some(10.0),
+        "north edge"
+    );
 }
 
 // REN-142
@@ -2142,6 +2182,64 @@ fn render_cursor_ray_meets_the_drawn_surface_within_a_hundredth() {
         );
     }
     assert!(flanks >= 3, "only {flanks} pixels look at the flank");
+
+    // The march and the bisection end for any extent: on a map 200000 units
+    // a side, where neighbouring f32 values far along the ray are farther
+    // apart than the bisection's threshold, the strategic camera answers
+    // the centre pixel within 0.05 of the ground under the target, in a
+    // thread that is awaited for at most 10 seconds.
+    let huge = flat_map(2, 2, 200_000.0, 200_000.0, 0);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mesh = ok(TerrainMesh::build(&huge));
+    std::thread::spawn(move || {
+        let camera = ok(Camera::for_mesh(&mesh, 1.0));
+        let _ = sender.send(camera.cursor_ground(&mesh, [50.0, 50.0], (100, 100)));
+    });
+    let answered = receiver.recv_timeout(std::time::Duration::from_secs(10));
+    assert!(
+        answered.is_ok(),
+        "the cursor ray did not end within 10 seconds on a map 200000 units wide"
+    );
+    let point = answered.ok().flatten().unwrap_or([0.0; 3]);
+    assert!(
+        length_of(sub(point, [100_000.0, 0.0, 100_000.0])) <= 0.05,
+        "the centre pixel met {point:?}, want (100000, 0, 100000)"
+    );
+
+    // A ray that enters the extent below the drawn surface has no point and
+    // one that enters above it keeps the meeting it finds: on a map 64 units
+    // a side at 0 with its first vertex at -50, the camera at the near end
+    // over the south edge has its eye beyond the extent; the bottom pixel's
+    // ray reaches the extent under the ground, and a pixel higher up
+    // enters over it and meets it at z = 62.6895.
+    let edge = ok(TerrainMesh::build(&grid_map(
+        64,
+        64,
+        64.0,
+        64.0,
+        1.0,
+        |i, j| {
+            if (i, j) == (0, 0) { -50 } else { 0 }
+        },
+    )));
+    let mut south = ok(Camera::for_mesh(&edge, 1.0));
+    south.zoom(&edge, -1000.0, ZoomSpeed::Fast);
+    south.pan(&edge, 0.0, 1000.0);
+    assert_eq!(
+        south.cursor_ground(&edge, [50.0, 99.0], (100, 100)),
+        None,
+        "a ray that enters below the surface has no point"
+    );
+    let entered_over = south.cursor_ground(&edge, [50.0, 40.0], (100, 100));
+    assert!(
+        entered_over.is_some(),
+        "a ray that enters over the surface meets it"
+    );
+    let entered_over = entered_over.unwrap_or([0.0; 3]);
+    assert!(
+        length_of(sub(entered_over, [32.0, 0.0, 62.6895])) <= 0.02,
+        "met {entered_over:?}, want (32, 0, 62.6895)"
+    );
 }
 
 fn length_of(a: [f32; 3]) -> f32 {

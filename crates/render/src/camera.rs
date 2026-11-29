@@ -119,6 +119,39 @@ fn multiply(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
     out
 }
 
+/// The most halvings a bisection along a ray makes: the interval of two
+/// `f32` values halves to adjacent values in far fewer.
+const BISECTION_LIMIT: u32 = 160;
+
+/// The number of steps of `step` that reach `reach`, fixed before the march
+/// begins.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the quotient is non-negative and the cast saturates"
+)]
+fn sample_count(reach: f32, step: f32) -> u32 {
+    (reach / step).ceil() as u32
+}
+
+/// The end of `[open, shut]` that holds after halving until the interval is
+/// [`MEETING_TOLERANCE`] / 2 wide or its ends are adjacent `f32` values,
+/// where `shut_is` holds at `shut` and not at `open`.
+fn bisect(mut open: f32, mut shut: f32, shut_is: &dyn Fn(f32) -> bool) -> f32 {
+    for _ in 0..BISECTION_LIMIT {
+        let middle = f32::midpoint(open, shut);
+        if shut - open <= MEETING_TOLERANCE / 2.0 || middle <= open || middle >= shut {
+            break;
+        }
+        if shut_is(middle) {
+            shut = middle;
+        } else {
+            open = middle;
+        }
+    }
+    shut
+}
+
 impl Camera {
     /// A camera over a map of the given extent and elevation range, at the
     /// strategic view: the target at the centre, the distance at the far
@@ -288,10 +321,14 @@ impl Camera {
     /// The point where the ray from the eye through `pixel` of a frame of
     /// `frame` pixels meets the drawn surface inside the extent. The ray is
     /// sampled every half of the smaller side of a cell, or every
-    /// [`MEETING_TOLERANCE`] where half a cell is less, and the first sample
-    /// at or below the surface is refined by bisection to within
-    /// [`MEETING_TOLERANCE`] along the ray, so a rise narrower than one step
-    /// that the ray crosses between two samples may be passed; `None` for a pixel that is not finite or lies outside the frame, a
+    /// [`MEETING_TOLERANCE`] where half a cell is less, over a number of
+    /// steps fixed before it starts, and the first sample at or below the
+    /// surface is refined by bisection to within [`MEETING_TOLERANCE`] along
+    /// the ray or to the spacing of `f32` there, whichever is wider, so a
+    /// rise narrower than one step that the ray crosses between two samples
+    /// may be passed. A ray that enters the extent below the surface has no
+    /// point, and one that enters above it keeps the meeting it finds;
+    /// `None` for a pixel that is not finite or lies outside the frame, a
     /// frame with a side of zero, and a ray that leaves the extent or falls
     /// below the map's lowest elevation before it meets the surface.
     #[must_use]
@@ -333,36 +370,38 @@ impl Camera {
                 eye[2] + t * direction[2],
             ]
         };
-        let below = |t: f32| {
+        // The ray's height over the drawn surface at `t`: none outside the
+        // extent, at or below 0 on or under the surface.
+        let over = |t: f32| {
             let p = at(t);
-            ground.height_at(p[0], p[2]).is_some_and(|h| p[1] <= h)
+            ground.height_at(p[0], p[2]).map(|h| p[1] - h)
         };
-        let reach = (eye[1] - ground.lowest) / -direction[1];
+        let reach = ((eye[1] - ground.lowest) / -direction[1]).max(0.0);
         let cell = (ground.width / to_f32(ground.columns)).min(ground.height / to_f32(ground.rows));
         let step = (cell / 2.0).max(MEETING_TOLERANCE);
-        let mut last = 0.0;
-        let mut t = 0.0;
-        loop {
-            if below(t) {
-                // Bisect between the last sample that was not below and
-                // this one, keeping the end that is.
-                let (mut open, mut shut) = (last, t);
-                while shut - open > MEETING_TOLERANCE / 2.0 {
-                    let middle = f32::midpoint(open, shut);
-                    if below(middle) {
-                        shut = middle;
-                    } else {
-                        open = middle;
+        let mut before: Option<(f32, Option<f32>)> = None;
+        for k in 0..=sample_count(reach, step) {
+            let t = (to_f32(k) * step).min(reach);
+            let here = over(t);
+            if here.is_some_and(|height| height <= 0.0) {
+                // The ray is at or under the surface: it has a point only
+                // when the sample before it was over the surface, or outside
+                // the extent with the ray entering over the surface.
+                let (mut open, shut) = before?;
+                if shut.is_none() {
+                    let entry = bisect(open, t, &|m| over(m).is_some());
+                    if over(entry)? <= 0.0 {
+                        return None;
                     }
+                    open = entry;
                 }
-                return Some(at(shut));
+                return Some(at(bisect(open, t, &|m| {
+                    over(m).is_some_and(|height| height <= 0.0)
+                })));
             }
-            if t >= reach {
-                return None;
-            }
-            last = t;
-            t = (t + step).min(reach);
+            before = Some((t, here));
         }
+        None
     }
 
     /// The target `[x, y, z]` in world units; y is the elevation REN-142

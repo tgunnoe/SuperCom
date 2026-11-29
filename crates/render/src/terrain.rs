@@ -203,7 +203,8 @@ impl TerrainMesh {
 impl TerrainMesh {
     /// The highest drawn ground within `radius` of `(x, z)`: the highest
     /// vertex elevation among the cells whose closed rectangle meets the
-    /// closed disc. It is never below the drawn surface inside the disc and
+    /// closed disc, a cell the disc meets only on its west or north edge
+    /// included. It is never below the drawn surface inside the disc and
     /// never above the highest vertex of the cells the disc touches. `None`
     /// for a disc that meets no cell, for a point or a radius that is not
     /// finite, and for a radius below 0.
@@ -236,7 +237,7 @@ impl TerrainMesh {
         }
         let last_row = self.rows.checked_sub(1)?;
         let stride = usize::try_from(self.columns).ok()? + 1;
-        let first_row = cell_of(z - radius, cell_z, last_row);
+        let first_row = first_cell_of(z - radius, cell_z, last_row);
         let end_row = cell_of(z + radius, cell_z, last_row);
         let mut highest = f32::NEG_INFINITY;
         for row in first_row..=end_row {
@@ -248,7 +249,7 @@ impl TerrainMesh {
             }
             let half = (radius * radius - along_z * along_z).sqrt();
             let last_column = self.columns.checked_sub(1)?;
-            let first = cell_of(x - half, cell_x, last_column);
+            let first = first_cell_of(x - half, cell_x, last_column);
             let end = cell_of(x + half, cell_x, last_column);
             let (north, south) = (
                 usize::try_from(row).ok()? * stride,
@@ -266,6 +267,23 @@ impl TerrainMesh {
             }
         }
         highest.is_finite().then_some(highest)
+    }
+}
+
+/// The index of the first cell of `size` along an axis that a disc reaching
+/// down to `coordinate` meets: the cell that holds it, or the one before when
+/// it lies exactly on a boundary, which that cell meets on its far edge.
+#[expect(
+    clippy::float_cmp,
+    reason = "a coordinate exactly on a cell boundary is the case this decides"
+)]
+fn first_cell_of(coordinate: f32, size: f32, last: u32) -> u32 {
+    let scaled = coordinate / size;
+    let held = cell_of(coordinate, size, last);
+    if scaled > 0.0 && scaled == scaled.floor() {
+        held.saturating_sub(1)
+    } else {
+        held
     }
 }
 
