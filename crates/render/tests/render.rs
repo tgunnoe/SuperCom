@@ -2043,6 +2043,34 @@ fn render_cursor_ray_meets_the_drawn_surface_within_a_hundredth() {
     }
     assert_eq!(camera.cursor_ground(&flat, [1.0, 1.0], (0, 200)), None);
     assert_eq!(camera.cursor_ground(&flat, [1.0, 1.0], (200, 0)), None);
+
+    // A frame that is not square, three times as wide as it is tall, with
+    // the camera's aspect ratio 3: the pixel (250, 50) is at 2 * 250 / 300 -
+    // 1 = 2/3 across, so its ray leans 2/3 * tan(22.5 degrees) * 3 to the
+    // right; it meets the flat ground at 2 where an independent
+    // construction puts it.
+    let wide = camera_at(&flat, 3.0, 8.0, 64.0, 64.0);
+    let f = frame(&wide, 3.0);
+    let t = common::tan_half_fov();
+    let across = (2.0 * 250.0 / 300.0 - 1.0) * t * 3.0;
+    let dir = unit([
+        f.forward[0] + f.right[0] * across,
+        f.forward[1] + f.right[1] * across,
+        f.forward[2] + f.right[2] * across,
+    ]);
+    let along = (2.0 - f.eye[1]) / dir[1];
+    let want = [f.eye[0] + along * dir[0], 2.0, f.eye[2] + along * dir[2]];
+    let got = wide.cursor_ground(&flat, [250.0, 50.0], (300, 100));
+    assert!(got.is_some(), "the pixel of a wide frame meets the ground");
+    let got = got.unwrap_or([0.0; 3]);
+    assert!(
+        length_of(sub(got, want)) <= 0.01,
+        "wide frame: met {got:?}, want {want:?}"
+    );
+    assert!(
+        got[0] > 64.0 + 3.0,
+        "east of the target by the aspect: {got:?}"
+    );
 }
 
 fn length_of(a: [f32; 3]) -> f32 {
