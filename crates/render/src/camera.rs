@@ -286,9 +286,12 @@ impl Camera {
     }
 
     /// The point where the ray from the eye through `pixel` of a frame of
-    /// `frame` pixels first meets the drawn surface inside the extent,
-    /// within [`MEETING_TOLERANCE`] along the ray beyond the first meeting;
-    /// `None` for a pixel that is not finite or lies outside the frame, a
+    /// `frame` pixels meets the drawn surface inside the extent. The ray is
+    /// sampled every half of the smaller side of a cell, or every
+    /// [`MEETING_TOLERANCE`] where half a cell is less, and the first sample
+    /// at or below the surface is refined by bisection to within
+    /// [`MEETING_TOLERANCE`] along the ray, so a rise narrower than one step
+    /// that the ray crosses between two samples may be passed; `None` for a pixel that is not finite or lies outside the frame, a
     /// frame with a side of zero, and a ray that leaves the extent or falls
     /// below the map's lowest elevation before it meets the surface.
     #[must_use]
