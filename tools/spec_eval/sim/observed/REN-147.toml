@@ -1,0 +1,16 @@
+# Two observations of the original's zoom, for REN-147 (docs/specs/render.md): what zooming out
+# does and what zooming in does. Observed and reported by the observer below on 2026-11-27, in
+# the head's own words; no game data is copied. No numbers were taken, so no clause is tested against
+# this record; REN-147 cites it for the view only moving toward the cursor.
+[provenance]
+build     = "Forged Alliance, Steam"
+date      = "2026-11-27"
+observer  = "Taylor Gunnoe"
+platform  = "not stated by the observer"
+procedure = "not stated by the observer"
+
+[observations]
+copy_observed_words              = "forged alliance steam"
+zoom_in_keeps_point_under_cursor = false
+zoom_in_words                    = "the view only move toward it"
+zoom_out_words                   = "its straight back, until the entire map is centered. it also tilts at an angle while zooming in, and zooming all the way out goes straight up 90 degree look at the whole map. when zooming out and you're on the edge of the map, the zoom will bump the side of the map and push the view coninously to center the whole map"

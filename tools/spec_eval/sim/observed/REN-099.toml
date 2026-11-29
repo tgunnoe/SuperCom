@@ -1,0 +1,17 @@
+# One observation of the original beside this program's window, for REN-099 and REN-101
+# (docs/specs/render.md): the ground's pattern size and its colour and brightness. Observed and
+# reported by the observer below on 2026-11-29, in the head's own words; no game data is copied. No
+# numbers were taken, so no clause is tested against this record.
+[provenance]
+build     = "not stated by the observer"
+date      = "2026-11-29"
+observer  = "Taylor Gunnoe"
+platform  = "not stated by the observer"
+procedure = "the original running beside this program's window, on SCMP_012 and SCMP_016"
+
+[observations]
+anything_broken_words                     = "I don't notice anything broken"
+beside_the_original_words                 = "yes running beside. i checked the red map and 16 as well"
+colour_and_brightness_words               = "color and brightness against the original looks good"
+pattern_size_compared_at_the_closest_zoom = false
+pattern_size_words                        = "pattern size looks good, but the zoom doesn't zoom in as much on the original, so i cant compare it directly that close. its about the same, except i think smoother on the outside of the viewed circular area than the original"

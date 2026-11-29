@@ -358,6 +358,28 @@ and its ground.
   too. The markers do not change. Whether a drawn unit is the mirror image of
   the original is not concluded here.
 
+- **The head's observations are records (REN-147, REN-080, REN-099, REN-101).**
+  Three records of what the head observed in the original sit under
+  tools/spec_eval/sim/observed/, each named by the clause that cites it:
+  REN-147.toml holds the two zoom answers of 2026-11-27 (zooming out goes
+  straight back, zooming in only moves the view toward the cursor, the copy
+  being Forged Alliance from Steam); REN-080.toml holds the word of 2026-11-23
+  that buildings always face south, given from memory for the buildings and the
+  factory; REN-099.toml holds the first look of 2026-11-29, made with the
+  original running beside the window on SCMP_012 and SCMP_016, which REN-101
+  cites too. A field the head did not state reads "not stated by the observer".
+  No clause is tested against a record, none being of the observed class. The
+  tiling rule stays provisional: the first look judged the pattern size about
+  the same and could not compare it close up, and the next look asks, as an item
+  of its own, whether the ground's pattern matches the original at the closest
+  zoom; if it does, the close removes the marking from REN-099 and from this
+  record's tiling line, and if it does not, the rule's rework is that look's
+  finding.
+- **What the second look judges of the fixes.** Whether the closest view now
+  compares with the original, the ground's pattern compared close up (the
+  tiling rule, still provisional), the cursor's share of 0.5, the feel of the
+  glide and of a held pan, and whether structures face south.
+
 ## Consequences
 
 - A later renderer unit receives decoded levels and masks without trusting a
