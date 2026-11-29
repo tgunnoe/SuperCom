@@ -1737,6 +1737,43 @@ fn render_highest_within_bounds_the_surface_by_the_cells_touched() {
             }
         }
     }
+
+    // The reach along the centre's row is the disc's half-chord: with the
+    // highest vertex of the row at (3, 0), 30 units east, a disc of radius 9
+    // about (15, 5) reaches the cell between x = 20 and 30 (its edge is at
+    // x = 24) and so answers 50; a disc of 4.4 does not reach it; and the
+    // same on the west edge about (25, 5) with a vertex at (0, 0).
+    let edge = ok(TerrainMesh::build(&grid_map(
+        4,
+        4,
+        40.0,
+        40.0,
+        1.0,
+        |i, j| match (i, j) {
+            (3, 0) => 50,
+            (0, 0) => 40,
+            _ => 0,
+        },
+    )));
+    assert_eq!(edge.highest_within(15.0, 5.0, 9.0), Some(50.0), "east edge");
+    assert_eq!(
+        edge.highest_within(15.0, 5.0, 4.4),
+        Some(0.0),
+        "short of it"
+    );
+    assert_eq!(edge.highest_within(5.0, 5.0, 4.0), Some(40.0));
+    assert_eq!(edge.highest_within(25.0, 5.0, 9.0), Some(50.0));
+    let west = ok(TerrainMesh::build(&grid_map(
+        4,
+        4,
+        40.0,
+        40.0,
+        1.0,
+        |i, j| {
+            if (i, j) == (1, 0) { 50 } else { 0 }
+        },
+    )));
+    assert_eq!(west.highest_within(25.0, 5.0, 9.0), Some(50.0), "west edge");
 }
 
 // REN-142
