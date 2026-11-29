@@ -52,6 +52,7 @@ fn quad_mesh() -> Mesh {
 
 fn model_of(positions: &[[f32; 3]], normals: &[[f32; 3]], indices: &[u32]) -> Model {
     Model {
+        coordinates: Vec::new(),
         positions: positions.to_vec(),
         normals: normals.to_vec(),
         indices: indices.to_vec(),

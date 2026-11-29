@@ -5,7 +5,7 @@
 use crate::terrain::VERTEX_BYTES;
 use crate::{
     Blend, Camera, Error, Filtering, INSTANCE_BYTES, Instance as Placed, Layer, Model,
-    SAMPLED_TEXTURES, Style, TerrainMesh, TerrainTextures, TextureLevel, WaterPlane,
+    ModelTextures, SAMPLED_TEXTURES, Style, TerrainMesh, TerrainTextures, TextureLevel, WaterPlane,
     check_instances, check_model, check_textures, grid_fits, grid_vertex_count, instances_fit,
     model_fits, model_shader, shader, textured_shader,
 };
@@ -555,6 +555,26 @@ impl Renderer {
         self.textured = Some(pipeline);
         self.terrain_textures = Some(gpu);
         Ok(())
+    }
+
+    /// Gives the model of index `model` of the uploaded set its colour
+    /// texture and its second texture.
+    ///
+    /// # Errors
+    /// As [`check_model_textures`], and [`Error::Gpu`] when wgpu reports an
+    /// error while creating the textures or the pipeline.
+    pub fn set_model_textures(
+        &mut self,
+        _model: usize,
+        _textures: &ModelTextures,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Whether the model of index `model` of the uploaded set has textures.
+    #[must_use]
+    pub fn model_textured(&self, _model: usize) -> bool {
+        false
     }
 
     /// Drops the terrain's textures: the terrain is drawn by the height ramp

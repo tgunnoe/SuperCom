@@ -77,6 +77,7 @@ impl Meshes {
 #[must_use]
 pub fn model_of_mesh(mesh: &Mesh) -> Model {
     Model {
+        coordinates: Vec::new(),
         positions: mesh.vertices.iter().map(|v| v.position).collect(),
         normals: mesh.vertices.iter().map(|v| v.normal).collect(),
         indices: mesh.indices.iter().map(|&i| u32::from(i)).collect(),

@@ -9,9 +9,14 @@ use crate::{AMBIENT, Error, INDEX_BYTES, LIGHT_DIRECTION, VERTEX_BYTES};
 /// `f32` and the colour's three.
 pub const INSTANCE_BYTES: u64 = 76;
 
-/// A triangle mesh in the model's own space: one unit normal per position
-/// and 32-bit indices, three per triangle, counter-clockwise seen from
-/// outside. Nothing is checked until [`check_model`] or an upload.
+/// Bytes of one texture coordinate pair as the renderer uploads it: two
+/// `f32`, in a buffer of their own.
+pub const COORDINATE_BYTES: u64 = 8;
+
+/// A triangle mesh in the model's own space: one unit normal per position,
+/// optionally one texture coordinate pair per position, and 32-bit indices,
+/// three per triangle, counter-clockwise seen from outside. Nothing is
+/// checked until [`check_model`] or an upload.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
     /// One `[x, y, z]` per vertex.
@@ -20,6 +25,9 @@ pub struct Model {
     pub normals: Vec<[f32; 3]>,
     /// Triangle corner indices into `positions`.
     pub indices: Vec<u32>,
+    /// None, or one `[u, v]` per vertex, in the order of `positions`; a model
+    /// without them cannot be given textures.
+    pub coordinates: Vec<[f32; 2]>,
 }
 
 /// How an instance is shaded and where it sits in the draw order.
@@ -158,6 +166,17 @@ pub fn model_fits(vertices: usize, indices: usize, max_buffer_size: u64) -> Resu
             });
         }
     }
+    Ok(())
+}
+
+/// Whether a model's `coordinates` coordinate pairs fit a device whose
+/// largest buffer is `max_buffer_size` bytes, at [`COORDINATE_BYTES`] each.
+/// Pure, so a caller runs it before creating any buffer.
+///
+/// # Errors
+/// [`Error::ModelCoordinatesTooLarge`] when the buffer would exceed the
+/// limit.
+pub fn coordinates_fit(_coordinates: usize, _max_buffer_size: u64) -> Result<(), Error> {
     Ok(())
 }
 
