@@ -1921,6 +1921,20 @@ fn render_near_plane_is_half_cos_t_times_the_clearance() {
     let (near, _) = far_camera.clip_planes();
     let want = 0.5 * 0.862_856_2 * far_camera.distance();
     assert!(close(near, want, want * 1e-4), "far end near plane {near}");
+
+    // The clearance is capped at the radius: at a zoom between the ends
+    // (distance 40 over a 128-unit map) the target stands high above the low
+    // flat ground, so the eye's actual clearance far exceeds its distance,
+    // with the one vertex of 300 out of the eye's disc; the near plane is
+    // half of cos(t) times the distance, 0.5 * 0.862856 * 40 = 17.2571.
+    let high = map_with(2, 300, |_, _| None);
+    let between = camera_at(&high, 1.0, 40.0, 64.0, 64.0);
+    assert!(close(between.distance(), 40.0, 1e-3));
+    let (near_plane, _) = between.clip_planes();
+    assert!(
+        close(near_plane, 17.257_1, 17.257_1 * 1e-3),
+        "near plane {near_plane} against 17.2571 at distance 40"
+    );
 }
 
 // REN-145
