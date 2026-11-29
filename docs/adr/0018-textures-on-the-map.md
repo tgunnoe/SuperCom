@@ -282,7 +282,7 @@ the design intends 8; the head's first look could not compare the ground
 close up, since this program's zoom did not come in as far as the original's.
 The clauses are REN-009, REN-014, REN-036, REN-141, REN-142, REN-143, REN-144,
 REN-145, REN-146, REN-147, REN-148, REN-149, REN-150, REN-151, REN-152,
-REN-153, and REN-154 of docs/specs/render.md; this section records each choice
+REN-153, REN-154, and REN-155 of docs/specs/render.md; this section records each choice
 and its ground.
 
 - **The target's elevation falls with the zoom (REN-142, REN-009).** At the far
@@ -317,7 +317,10 @@ and its ground.
 - **What the closest zoom measures (REN-145).** On the committed log's map at
   the near end over its median ground the eye stands 8 world units along the
   view from the ground under the screen's centre. Whether the closest view
-  now compares with the original is the look's to judge.
+  now compares with the original is the look's to judge. A pixel test draws the
+  near end over flat ground in the three target formats and expects ground in
+  the top row, which the earlier camera, seeing farther along the ground from
+  its height, did not (REN-155).
 - **Zooming in moves toward the cursor (REN-146, REN-147, REN-148).** The head
   observed that the original's zoom in only moves the view toward the cursor
   and that zooming out goes straight back. The ray from the drawn camera's eye

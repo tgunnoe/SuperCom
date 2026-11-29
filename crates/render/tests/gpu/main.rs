@@ -729,6 +729,52 @@ fn conformance_gpu_north_is_up_and_east_is_right_at_both_zoom_ends() {
     }
 }
 
+// ---- REN-142, REN-143, REN-144 ----------------------------------------
+
+/// At the near end over flat ground the frame holds ground from its top row
+/// to its bottom row. The map ends 64 world units north of the target, short
+/// of the 100 or so units the earlier camera, standing over the map's
+/// highest point, saw along the ground, so its top rows were the clear
+/// colour; the camera that stands 8 world units from the ground sees about
+/// 20 units north and the whole top row is ground.
+#[test]
+fn conformance_gpu_near_end_over_ground_draws_ground_from_top_row_to_bottom() {
+    let map = map_of(8, 128.0, 1.0, |i, j| if (i, j) == (0, 0) { 20 } else { 2 });
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let mesh = scene(&mut renderer, &map, false);
+        let mut camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
+        camera.zoom(&mesh, -1000.0, ZoomSpeed::Normal);
+        assert!(
+            (camera.distance() - 8.0).abs() <= 1e-5,
+            "the near end is 8 world units, not {}",
+            camera.distance()
+        );
+        let frame = draw_frame(&mut renderer, &camera, (96, 96), "near-ground");
+        for (x, y) in [
+            (0, 0),
+            (48, 0),
+            (95, 0),
+            (10, 5),
+            (85, 5),
+            (0, 50),
+            (95, 50),
+            (48, 48),
+            (0, 95),
+            (48, 95),
+            (95, 95),
+        ] {
+            assert!(
+                frame.is_terrain(x, y),
+                "{format:?}: pixel ({x}, {y}) reads {:?}, not ground",
+                frame.at(x, y)
+            );
+        }
+    }
+}
+
 // ---- REN-024 to REN-027 ------------------------------------------------
 
 #[test]
