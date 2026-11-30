@@ -493,7 +493,7 @@ Only what the map's program draws MUST be read and decoded: under TTerrain and T
 **REN-115** `game-data` `test:conformance_ground_installed_reads_only_what_the_program_draws`
 On SCMP_012 and on SCMP_016, whose program is TTerrain, exactly six texture files MUST be read through the archive reader and decoded to 7,340,024 bytes in all, and one mask of 128 by 128 decoded to 65,536 bytes; no other file is opened for the terrain; and the decision is the textured terrain with no notice. The test counts the reads and the bytes against those literals, and prints the time the mount and the read and decode take, on a first and a second run, which is reported and not asserted.
 
-**REN-116** `design` `test:supercom_ground_hands_the_renderer_the_set_or_nothing`
+**REN-116** `design` `test:conformance_gpu_supercom_ground_hands_the_renderer_the_set_or_nothing`
 For `view` and for `replay` alike, after the window and the renderer for its surface exist and before the terrain upload, one function of the binary MUST read and decode the textures, decide (REN-111), and hand the renderer the set or nothing; the window's build only calls it, so a test calls it without a window. A decision for the fallback leaves the renderer holding no textures (docs/adr/0018-textures-on-the-map.md).
 
 **REN-117** `game-data` `test:conformance_gpu_ground_installed_scmp_012_draws_the_textured_terrain`

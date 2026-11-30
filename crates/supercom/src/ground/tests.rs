@@ -402,7 +402,7 @@ fn supercom_ground_gather_reports_each_reading_of_the_fallback() {
 
 // REN-116
 #[test]
-fn supercom_ground_hands_the_renderer_the_set_or_nothing() {
+fn conformance_gpu_supercom_ground_hands_the_renderer_the_set_or_nothing() {
     use supercom_render::{GpuGate, gpu_gate};
     let made = Renderer::new(supercom_render::wgpu::TextureFormat::Rgba8UnormSrgb);
     let found = !matches!(made, Err(supercom_render::Error::NoAdapter { .. }));
@@ -669,7 +669,7 @@ fn adapter_renderer() -> Option<Renderer> {
 /// refused (REN-024), and the run ends with that error before any file is
 /// asked for.
 #[test]
-fn supercom_ground_fit_check_comes_before_any_file_is_read() {
+fn conformance_gpu_supercom_ground_fit_check_comes_before_any_file_is_read() {
     let Some(mut renderer) = adapter_renderer() else {
         return;
     };
