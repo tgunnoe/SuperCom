@@ -292,22 +292,28 @@ fn supercom_wheel_zooms_toward_the_ground_under_the_cursor() {
     assert_eq!(anchor, None, "a step out ends the anchor");
 
     // A step count that is not finite is no step and leaves the anchor.
-    let mut anchor = Some(held);
-    let mut goal = drawn;
-    apply_frame(
-        &mut goal,
-        &drawn,
-        &mesh,
-        SIZE,
-        FrameInput {
-            inputs: &[wheel(f32::NAN, false, Some(cursor))],
-            held: Held::default(),
-            seconds: None,
-        },
-        &mut anchor,
-    );
-    assert_eq!(goal, drawn);
-    assert_eq!(anchor, Some(held));
+    for lines in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for start in [Some(held), None] {
+            for at in [cursor, [cursor[0] + 10.0, cursor[1]]] {
+                let mut anchor = start;
+                let mut goal = drawn;
+                apply_frame(
+                    &mut goal,
+                    &drawn,
+                    &mesh,
+                    SIZE,
+                    FrameInput {
+                        inputs: &[wheel(lines, false, Some(at))],
+                        held: Held::default(),
+                        seconds: None,
+                    },
+                    &mut anchor,
+                );
+                assert_eq!(goal, drawn, "{lines} at {at:?} moved the goal");
+                assert_eq!(anchor, start, "{lines} at {at:?} changed the anchor");
+            }
+        }
+    }
 
     endings_of_the_anchor(held, &drawn, &mesh);
     anchor_comes_from_the_drawn_camera(&mesh);
