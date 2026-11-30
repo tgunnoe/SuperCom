@@ -2598,6 +2598,105 @@ fn held_where_the_extent_ends_and_on_a_slope() {
     );
 }
 
+/// The target a step toward the near end gives on the plane y = 2048 - 2 z,
+/// worked here from the clause: the new distance, one plain settle, then
+/// `passes` passes that each solve the target's x and z for the elevation
+/// before them, clamp, and, when `settling`, derive the elevation again from
+/// the plane under the new z. Returns (x, z, elevation) and whether the eye's
+/// clearance would have raised the target at any pass; on this plane the
+/// highest ground within the eye's distance is the vertex row at the
+/// disc's north edge.
+fn plane_passes(
+    start: &Camera,
+    place: [f32; 3],
+    pixel: [f32; 2],
+    frame: (f32, f32),
+    passes: usize,
+    settling: bool,
+) -> ([f32; 3], bool) {
+    let tan_half = (FOV_Y_RADIANS / 2.0).tan();
+    let (near, far) = start.zoom_range();
+    let distance = (start.distance() - 0.02 * (far - near)).max(near);
+    let nearness = (far - distance) / (far - near);
+    let pitch =
+        std::f32::consts::FRAC_PI_2 - (std::f32::consts::FRAC_PI_2 - 0.610_865_24) * nearness;
+    let (sin, cos) = pitch.sin_cos();
+    let height = |z: f32| 2048.0 - 2.0 * z;
+    let settle = |z: f32| height(z.clamp(0.0, 1024.0)) * nearness + 2048.0 * (1.0 - nearness);
+    let reach = 512.0 * nearness;
+    let clamp = |v: f32| v.clamp(512.0 - reach, 512.0 + reach);
+    let (mut x, mut z) = (clamp(start.target()[0]), clamp(start.target()[2]));
+    let mut y = settle(z);
+    let mut raised = false;
+    for _ in 0..passes {
+        let across = (2.0 * pixel[0] / frame.0 - 1.0) * tan_half * (frame.0 / frame.1);
+        let up = (1.0 - 2.0 * pixel[1] / frame.1) * tan_half;
+        let direction = [across, -sin + up * cos, -cos - up * sin];
+        let along = (y + distance * sin - place[1]) / -direction[1];
+        x = clamp(place[0] - along * direction[0]);
+        z = clamp(place[2] - along * direction[2] - distance * cos);
+        if settling {
+            y = settle(z);
+            // The vertex row at the north edge of the eye's disc, a row of
+            // 64 units, is the highest ground within it.
+            let north = ((z + distance * cos - distance).max(0.0) / 64.0).floor();
+            let highest_near = height(north * 64.0);
+            raised |= y + distance * sin - highest_near < 1.0;
+        }
+    }
+    ([x, z, y], raised)
+}
+
+// REN-147
+#[test]
+fn render_zoom_toward_makes_exactly_four_passes_that_settle_the_elevation() {
+    // A plane that falls 2 units for each unit south: 64-unit rows 128 apart.
+    // The eye's clearance does not raise the target at any pass, which the
+    // arithmetic below checks; a raise would be part of it otherwise.
+    let ground = ok(TerrainMesh::build(&grid_map(
+        16,
+        16,
+        1024.0,
+        1024.0,
+        4.0,
+        |_, j| i16::from(16 - j) * 32,
+    )));
+    let aspect = 16.0 / 9.0;
+    let frame = (1600_u32, 900_u32);
+    let mut camera = ok(Camera::for_mesh(&ground, aspect));
+    set_distance(&mut camera, &ground, 800.0);
+    pan_to(&mut camera, &ground, 512.0, 512.0);
+    let start = camera;
+    let (place, pixel) = ([520.0, 2048.0 - 600.0, 300.0], [1200.0, 200.0]);
+    let anchor = Anchor {
+        place,
+        pixel,
+        frame,
+    };
+    camera.zoom_toward(&ground, -1.0, ZoomSpeed::Normal, Some(anchor));
+    let tolerance = 1e-3;
+    let frame_f = (1600.0, 900.0);
+    let (four, raised) = plane_passes(&start, place, pixel, frame_f, 4, true);
+    assert!(!raised, "the clearance raises the target in this case");
+    let t = camera.target();
+    assert!(
+        (t[0] - four[0]).abs() <= tolerance
+            && (t[2] - four[1]).abs() <= tolerance
+            && (t[1] - four[2]).abs() <= 10.0 * tolerance,
+        "target {t:?}, four passes give {four:?}"
+    );
+    // The case tells the neighbours apart: two passes, three, and four that
+    // do not derive the elevation again each miss by ten times the tolerance.
+    for (passes, settling) in [(2, true), (3, true), (4, false)] {
+        let (other, _) = plane_passes(&start, place, pixel, frame_f, passes, settling);
+        let miss = (other[0] - four[0]).abs().max((other[1] - four[1]).abs());
+        assert!(
+            miss >= 10.0 * tolerance,
+            "{passes} passes, settling {settling}: {other:?} against {four:?}"
+        );
+    }
+}
+
 // REN-147
 #[test]
 fn render_zoom_toward_keeps_the_pointed_place_under_the_cursor() {
