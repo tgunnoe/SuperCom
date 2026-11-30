@@ -851,3 +851,36 @@ fn supercom_ground_gather_puts_each_stratum_at_its_slot_with_its_scale() {
     assert_eq!(set.low.width, 4);
     assert_eq!(set.high.map(|high| high.width), Some(8));
 }
+
+/// An install directory that does not exist: the first read fails with a
+/// sentence that says the archives do not mount, the source then holds that
+/// failure, and the second read fails the same way without a second mount.
+#[test]
+fn supercom_source_mounts_once_and_keeps_a_failure() {
+    let mut source = Source::Install(std::path::PathBuf::from(
+        "/supercom-test-no-such-install-directory",
+    ));
+    let first = source.read("textures/ground.dds");
+    assert!(
+        first
+            .as_ref()
+            .is_err_and(|error| error.contains("do not mount")),
+        "{first:?}"
+    );
+    let kept = match &source {
+        Source::Unmountable(reason) => reason.clone(),
+        Source::Install(_) | Source::Mounted(_) => String::new(),
+    };
+    assert!(!kept.is_empty(), "the failure is held by the source");
+    let second = source.read("units/uel0001.bp");
+    assert!(
+        second
+            .as_ref()
+            .is_err_and(|error| error.contains("do not mount")),
+        "{second:?}"
+    );
+    assert!(
+        matches!(&source, Source::Unmountable(reason) if *reason == kept),
+        "the mount is not tried again"
+    );
+}
