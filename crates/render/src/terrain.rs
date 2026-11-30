@@ -29,6 +29,71 @@ pub struct TerrainMesh {
     pub width: f32,
     /// Extent along z in world units, from the map's header.
     pub height: f32,
+    /// The hierarchy of block maxima the highest-ground query walks, built
+    /// once with the mesh (REN-159).
+    blocks: Blocks,
+}
+
+/// One level of the hierarchy: the highest vertex elevation of each block of
+/// `2^level` by `2^level` cells, row by row.
+#[derive(Clone, Debug, PartialEq)]
+struct Level {
+    columns: u32,
+    rows: u32,
+    highest: Vec<f32>,
+}
+
+/// Block maxima for blocks of 2, 4, 8, ... cells a side, up to the level
+/// whose one block holds the whole grid; the cells themselves are read from
+/// the vertices.
+#[derive(Clone, Debug, PartialEq)]
+struct Blocks {
+    levels: Vec<Level>,
+}
+
+impl Blocks {
+    /// The hierarchy over `heights`, the vertex elevations of a grid of
+    /// `grid` cells, row by row.
+    fn build(heights: &[f32], grid: Grid) -> Result<Self, Error> {
+        let Grid { columns, rows } = grid;
+        let stride = columns + 1;
+        let mut levels: Vec<Level> = Vec::new();
+        let (mut across, mut down) = (columns, rows);
+        while across > 1 || down > 1 {
+            let (next_across, next_down) = (across.div_ceil(2), down.div_ceil(2));
+            let mut highest = Vec::with_capacity(grid.slot(next_across * next_down)?);
+            for bz in 0..next_down {
+                for bx in 0..next_across {
+                    let mut top = f32::NEG_INFINITY;
+                    if let Some(below) = levels.last() {
+                        // The 2 by 2 blocks of the level below that exist.
+                        for j in (2 * bz)..(2 * bz + 2).min(down) {
+                            for i in (2 * bx)..(2 * bx + 2).min(across) {
+                                let at = grid.slot(j * below.columns + i)?;
+                                top = top.max(below.highest.get(at).copied().unwrap_or(top));
+                            }
+                        }
+                    } else {
+                        // The vertices the 2 by 2 cells span, edges included.
+                        for j in (2 * bz)..=(2 * bz + 2).min(rows) {
+                            for i in (2 * bx)..=(2 * bx + 2).min(columns) {
+                                let at = grid.slot(j * stride + i)?;
+                                top = top.max(heights.get(at).copied().unwrap_or(top));
+                            }
+                        }
+                    }
+                    highest.push(top);
+                }
+            }
+            levels.push(Level {
+                columns: next_across,
+                rows: next_down,
+                highest,
+            });
+            (across, down) = (next_across, next_down);
+        }
+        Ok(Self { levels })
+    }
 }
 
 /// The `f32` for a count: exact up to 2^24, and every installed cell count
@@ -150,6 +215,7 @@ impl TerrainMesh {
 
         let normals = normals(&heights, grid, cell_x, cell_z)?;
         let indices = indices(grid)?;
+        let blocks = Blocks::build(&heights, grid)?;
 
         Ok(Self {
             columns,
@@ -161,6 +227,7 @@ impl TerrainMesh {
             highest,
             width,
             height,
+            blocks,
         })
     }
 }
@@ -200,109 +267,151 @@ impl TerrainMesh {
     }
 }
 
+/// A disc about `(x, z)` with the radius whose square is `radius_squared`.
+#[derive(Clone, Copy)]
+struct Disc {
+    x: f32,
+    z: f32,
+    radius_squared: f32,
+}
+
+/// A block of the hierarchy: `level` 0 is a single cell, and `(column,
+/// row)` counts blocks of its level from the north-west.
+#[derive(Clone, Copy)]
+struct Block {
+    level: usize,
+    column: u32,
+    row: u32,
+}
+
+/// What a walk of the hierarchy has found.
+struct Walk {
+    highest: f32,
+    opened: usize,
+}
+
+/// The coordinate of grid line `k` of `cells` along an axis of `extent`.
+fn edge(k: u32, cells: u32, extent: f32) -> f32 {
+    if k == cells {
+        extent
+    } else {
+        to_f32(k) * extent / to_f32(cells)
+    }
+}
+
 impl TerrainMesh {
     /// As [`TerrainMesh::highest_within`], with the number of blocks and
     /// cells the query opened, which a test reads instead of a clock.
     #[must_use]
     pub fn highest_within_opened(&self, x: f32, z: f32, radius: f32) -> (Option<f32>, usize) {
-        (self.highest_within(x, z, radius), usize::MAX)
+        if !(x.is_finite() && z.is_finite() && radius.is_finite()) || radius < 0.0 {
+            return (None, 0);
+        }
+        let disc = Disc {
+            x,
+            z,
+            radius_squared: radius * radius,
+        };
+        let top = Block {
+            level: self.blocks.levels.len(),
+            column: 0,
+            row: 0,
+        };
+        let mut walk = Walk {
+            highest: f32::NEG_INFINITY,
+            opened: 0,
+        };
+        self.open(top, disc, &mut walk);
+        (
+            walk.highest.is_finite().then_some(walk.highest),
+            walk.opened,
+        )
     }
 
     /// The highest drawn ground within `radius` of `(x, z)`: the highest
     /// vertex elevation among the cells whose closed rectangle meets the
-    /// closed disc, a cell the disc meets only on its west or north edge
-    /// included. It is never below the drawn surface inside the disc and
+    /// closed disc. It is never below the drawn surface inside the disc and
     /// never above the highest vertex of the cells the disc touches. `None`
     /// for a disc that meets no cell, for a point or a radius that is not
-    /// finite, and for a radius below 0.
+    /// finite, and for a radius below 0. It walks a hierarchy of block
+    /// maxima, opening only the blocks the disc's edge crosses (REN-159).
     #[must_use]
     pub fn highest_within(&self, x: f32, z: f32, radius: f32) -> Option<f32> {
-        if !(x.is_finite() && z.is_finite() && radius.is_finite()) || radius < 0.0 {
-            return None;
-        }
-        if x + radius < 0.0
-            || x - radius > self.width
-            || z + radius < 0.0
-            || z - radius > self.height
-        {
-            return None;
-        }
-        let (cell_x, cell_z) = (
-            self.width / to_f32(self.columns),
-            self.height / to_f32(self.rows),
+        self.highest_within_opened(x, z, radius).0
+    }
+
+    /// Walks `block` against `disc`: skipped when the disc misses its
+    /// rectangle, answered by its maximum when the disc covers it, opened
+    /// into its four blocks otherwise.
+    fn open(&self, block: Block, disc: Disc, walk: &mut Walk) {
+        walk.opened += 1;
+        let (columns, rows) = (self.columns, self.rows);
+        let shift = u32::try_from(block.level).unwrap_or(u32::MAX);
+        let side = 1_u32.checked_shl(shift).unwrap_or(u32::MAX);
+        let first = (
+            block.column.saturating_mul(side),
+            block.row.saturating_mul(side),
         );
-        // The disc about its centre covers a cell's rectangle when it
-        // covers the rectangle's farthest corner, so a disc that covers the
-        // extent's four corners reaches every cell.
-        let covers = |cx: f32, cz: f32| (cx - x).hypot(cz - z) <= radius;
-        if covers(0.0, 0.0)
-            && covers(self.width, 0.0)
-            && covers(0.0, self.height)
-            && covers(self.width, self.height)
-        {
-            return Some(self.highest);
+        let end = (
+            first.0.saturating_add(side).min(columns),
+            first.1.saturating_add(side).min(rows),
+        );
+        let (x0, x1) = (
+            edge(first.0, columns, self.width),
+            edge(end.0, columns, self.width),
+        );
+        let (z0, z1) = (
+            edge(first.1, rows, self.height),
+            edge(end.1, rows, self.height),
+        );
+        let near = |lo: f32, hi: f32, at: f32| (lo - at).max(at - hi).max(0.0);
+        let far = |lo: f32, hi: f32, at: f32| (at - lo).abs().max((at - hi).abs());
+        let (nx, nz) = (near(x0, x1, disc.x), near(z0, z1, disc.z));
+        if nx * nx + nz * nz > disc.radius_squared {
+            return;
         }
-        let last_row = self.rows.checked_sub(1)?;
-        let stride = usize::try_from(self.columns).ok()? + 1;
-        let first_row = first_cell_of(z - radius, cell_z, last_row);
-        let end_row = cell_of(z + radius, cell_z, last_row);
-        let mut highest = f32::NEG_INFINITY;
-        for row in first_row..=end_row {
-            // The nearest the row's cells come to the centre along z.
-            let (top, bottom) = (to_f32(row) * cell_z, to_f32(row + 1) * cell_z);
-            let along_z = (top - z).max(z - bottom).max(0.0);
-            if along_z > radius {
-                continue;
-            }
-            let half = (radius * radius - along_z * along_z).sqrt();
-            let last_column = self.columns.checked_sub(1)?;
-            let first = first_cell_of(x - half, cell_x, last_column);
-            let end = cell_of(x + half, cell_x, last_column);
-            let (north, south) = (
-                usize::try_from(row).ok()? * stride,
-                usize::try_from(row + 1).ok()? * stride,
-            );
-            for column in usize::try_from(first).ok()?..=usize::try_from(end).ok()? + 1 {
-                for index in [north + column, south + column] {
-                    if let Some(p) = self.positions.get(index) {
-                        highest = highest.max(p[1]);
-                    }
+        let (fx, fz) = (far(x0, x1, disc.x), far(z0, z1, disc.z));
+        let covered = fx * fx + fz * fz <= disc.radius_squared;
+        if block.level == 0 {
+            // A cell the disc meets answers by its four corners.
+            walk.highest = walk.highest.max(self.corner_maximum(first.0, first.1));
+        } else if covered {
+            let level = block.level - 1;
+            let found = self.blocks.levels.get(level).and_then(|l| {
+                let at = usize::try_from(block.row * l.columns + block.column).ok()?;
+                l.highest.get(at).copied()
+            });
+            walk.highest = walk.highest.max(found.unwrap_or(f32::NEG_INFINITY));
+        } else {
+            for (dz, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let child = Block {
+                    level: block.level - 1,
+                    column: 2 * block.column + dx,
+                    row: 2 * block.row + dz,
+                };
+                let below = shift - 1;
+                let origin = (
+                    child.column.saturating_mul(1 << below),
+                    child.row.saturating_mul(1 << below),
+                );
+                if origin.0 < columns && origin.1 < rows {
+                    self.open(child, disc, walk);
                 }
             }
-            if highest >= self.highest {
-                break;
-            }
         }
-        highest.is_finite().then_some(highest)
     }
-}
 
-/// The index of the first cell of `size` along an axis that a disc reaching
-/// down to `coordinate` meets: the cell that holds it, or the one before when
-/// it lies exactly on a boundary, which that cell meets on its far edge.
-#[expect(
-    clippy::float_cmp,
-    reason = "a coordinate exactly on a cell boundary is the case this decides"
-)]
-fn first_cell_of(coordinate: f32, size: f32, last: u32) -> u32 {
-    let scaled = coordinate / size;
-    let held = cell_of(coordinate, size, last);
-    if scaled > 0.0 && scaled == scaled.floor() {
-        held.saturating_sub(1)
-    } else {
-        held
+    /// The highest of the four corner vertices of cell `(column, row)`.
+    fn corner_maximum(&self, column: u32, row: u32) -> f32 {
+        let stride = self.columns + 1;
+        [(0, 0), (1, 0), (0, 1), (1, 1)]
+            .iter()
+            .filter_map(|(dx, dz)| {
+                let at = usize::try_from((row + dz) * stride + column + dx).ok()?;
+                self.positions.get(at).map(|p| p[1])
+            })
+            .fold(f32::NEG_INFINITY, f32::max)
     }
-}
-
-/// The index of the cell of `size` along an axis that holds `coordinate`,
-/// clamped from 0 to `last`.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the value is clamped to 0 up to the last cell before the cast"
-)]
-fn cell_of(coordinate: f32, size: f32, last: u32) -> u32 {
-    (coordinate / size).floor().clamp(0.0, to_f32(last)) as u32
 }
 
 /// The cell of `cells` along an axis of `extent` that holds `coordinate`,
