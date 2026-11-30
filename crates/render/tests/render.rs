@@ -2202,7 +2202,7 @@ fn render_near_plane_is_half_cos_t_times_the_clearance() {
     );
 }
 
-// REN-145
+// REN-146
 #[test]
 #[expect(
     clippy::too_many_lines,
@@ -2660,7 +2660,7 @@ fn render_zoom_toward_keeps_the_pointed_place_under_the_cursor() {
     }
 }
 
-// REN-147
+// REN-152
 #[test]
 fn render_glide_step_is_a_shared_fraction_of_the_remaining_difference() {
     let ground = peak_mesh();
