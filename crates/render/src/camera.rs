@@ -38,6 +38,9 @@ pub const FAST_ZOOM_STEP: f32 = 0.08;
 /// The least height the eye stands over the drawn ground within its
 /// distance, in world units (REN-143).
 pub const CLEARANCE: f32 = 1.0;
+/// The passes that set the target for an anchor: fixed before the first
+/// begins (REN-147).
+const HOLD_PASSES: u32 = 4;
 /// The time constant, in seconds, of the glide's step (REN-152).
 pub const GLIDE_SECONDS: f32 = 0.08;
 
@@ -248,11 +251,66 @@ impl Camera {
             ZoomSpeed::Normal => NORMAL_ZOOM_STEP,
             ZoomSpeed::Fast => FAST_ZOOM_STEP,
         };
-        let _ = anchor;
         self.distance = (self.distance + steps * fraction * (self.far - NEAR_DISTANCE))
             .clamp(NEAR_DISTANCE, self.far);
         self.clamp_target();
         self.settle(ground);
+        if steps < 0.0
+            && let Some(anchor) = anchor
+        {
+            self.hold(ground, &anchor);
+        }
+    }
+
+    /// Sets the target so the ray through the anchor's pixel meets the
+    /// anchor's place, in [`HOLD_PASSES`] passes. Each pass solves the
+    /// target's x and z on the plane through the place for the elevation the
+    /// previous pass settled, clamps them, and settles the elevation again,
+    /// because the ground under the new target moves the eye; the fourth
+    /// pass stands whatever remains. An anchor that is not a place, or whose
+    /// ray does not fall to the plane, leaves the target as it is.
+    fn hold(&mut self, ground: &TerrainMesh, anchor: &Anchor) {
+        for _ in 0..HOLD_PASSES {
+            if !self.aim_at(anchor) {
+                return;
+            }
+            self.clamp_target();
+            self.settle(ground);
+        }
+    }
+
+    /// Moves the target's x and z so the ray through the anchor's pixel
+    /// meets the horizontal plane through the anchor at its x and z, for the
+    /// current distance and elevation; false when the anchor is not a place
+    /// in its frame or its ray never falls to the plane.
+    fn aim_at(&mut self, anchor: &Anchor) -> bool {
+        let (width, height) = (to_f32(anchor.frame.0), to_f32(anchor.frame.1));
+        let [px, py] = anchor.pixel;
+        let [ax, ay, az] = anchor.place;
+        if anchor.frame.0 == 0
+            || anchor.frame.1 == 0
+            || !(px.is_finite() && py.is_finite())
+            || !(ax.is_finite() && ay.is_finite() && az.is_finite())
+            || !(0.0..=width).contains(&px)
+            || !(0.0..=height).contains(&py)
+        {
+            return false;
+        }
+        let (sin, cos) = self.pitch().sin_cos();
+        let tan_half = (FOV_Y_RADIANS / 2.0).tan();
+        let across = (2.0 * px / width - 1.0) * tan_half * self.aspect;
+        let up = (1.0 - 2.0 * py / height) * tan_half;
+        let direction = [across, -sin + up * cos, -cos - up * sin];
+        // The eye stands over the plane by this much; the ray covers it in
+        // `reach` times the direction's fall.
+        let over = self.target_y + self.distance * sin - ay;
+        let reach = over / -direction[1];
+        if !(direction[1] < 0.0 && reach.is_finite() && reach >= 0.0) {
+            return false;
+        }
+        self.x = ax - reach * direction[0];
+        self.z = az - reach * direction[2] - self.distance * cos;
+        true
     }
 
     /// Moves the target by `dx` along x and `dz` along z, in world units,

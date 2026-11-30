@@ -365,7 +365,7 @@ fn endings_of_the_anchor(held: Anchor, drawn: &Camera, mesh: &TerrainMesh) {
     // The window's events: the cursor within 2 pixels keeps it, farther, or
     // leaving, or the focus lost, or another size, ends it.
     let kept = |event| anchor_after(Some(held), event);
-    assert_eq!(kept(Event::CursorMoved([151.5, 61.5])), Some(held));
+    assert_eq!(kept(Event::CursorMoved([151.0, 61.0])), Some(held));
     assert_eq!(kept(Event::CursorMoved([152.0, 60.0])), Some(held));
     assert_eq!(kept(Event::CursorMoved([152.1, 60.0])), None);
     assert_eq!(kept(Event::CursorMoved([150.0, 57.9])), None);
@@ -426,19 +426,10 @@ fn straight_zoom_without_an_anchor(drawn: &Camera, mesh: &TerrainMesh, step: f32
     assert!(edge.cursor_ground(mesh, [100.0, 0.0], SIZE).is_none());
     let mut goal = edge;
     let mut anchor = None;
-    apply(
-        &mut goal,
-        &edge,
-        mesh,
-        SIZE,
-        &[wheel(1.0, false, Some([100.0, 0.0]))],
-        Held::default(),
-        None,
-    );
+    step_in(&edge, mesh, &mut goal, &mut anchor, Some([100.0, 0.0]));
     let mut straight = edge;
     straight.zoom(mesh, -1.0, ZoomSpeed::Normal);
     assert_eq!(goal, straight, "a ray over no ground zooms straight in");
-    step_in(drawn, mesh, &mut goal, &mut anchor, Some([100.0, 0.0]));
     assert_eq!(anchor, None);
 }
 

@@ -125,6 +125,15 @@ fn narrow(seconds: f64) -> f32 {
     seconds as f32
 }
 
+/// How far the cursor may move from the anchor's pixel, in pixels, before
+/// the anchor ends (REN-148).
+const ANCHOR_SLACK: f32 = 2.0;
+
+/// Whether `pixel` is within [`ANCHOR_SLACK`] of the anchor's pixel.
+fn near_anchor(anchor: &Anchor, pixel: [f32; 2]) -> bool {
+    (pixel[0] - anchor.pixel[0]).hypot(pixel[1] - anchor.pixel[1]) <= ANCHOR_SLACK
+}
+
 /// What the window learns between frames that bears on the anchor.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
@@ -141,8 +150,12 @@ pub enum Event {
 /// The anchor that remains after `event`, none when the event ends it.
 #[must_use]
 pub fn anchor_after(anchor: Option<Anchor>, event: Event) -> Option<Anchor> {
-    let _ = event;
-    anchor
+    let held = anchor?;
+    match event {
+        Event::CursorMoved(pixel) => near_anchor(&held, pixel).then_some(held),
+        Event::Resized(size) => (size == held.frame).then_some(held),
+        Event::CursorLeft | Event::FocusLost => None,
+    }
 }
 
 /// One drawn frame's inputs: what to apply and for how long.
@@ -169,10 +182,13 @@ pub fn apply_frame(
     frame: FrameInput<'_>,
     anchor: &mut Option<Anchor>,
 ) {
-    let _ = anchor;
     for input in frame.inputs {
         match *input {
-            Input::Wheel { lines, fast, .. } => {
+            Input::Wheel {
+                lines,
+                fast,
+                cursor,
+            } => {
                 let speed = if fast {
                     ZoomSpeed::Fast
                 } else {
@@ -180,23 +196,50 @@ pub fn apply_frame(
                 };
                 // The camera's positive steps zoom out; a wheel turned away
                 // from the user zooms in.
-                goal.zoom_toward(ground, -lines, speed, None);
+                if lines < 0.0 {
+                    *anchor = None;
+                } else if lines > 0.0 {
+                    *anchor = anchor
+                        .filter(|held| cursor.is_some_and(|pixel| near_anchor(held, pixel)))
+                        .or_else(|| take_anchor(drawn, ground, size, cursor));
+                }
+                goal.zoom_toward(ground, -lines, speed, *anchor);
             }
-            Input::Strategic => goal.go_strategic(ground),
+            Input::Strategic => {
+                *anchor = None;
+                goal.go_strategic(ground);
+            }
         }
     }
-    let _ = drawn;
-    let _ = size;
     if let Some(elapsed) = frame
         .seconds
         .filter(|elapsed| elapsed.is_finite() && *elapsed > 0.0)
     {
         let (east, south) = frame.held.axes();
         if east != 0.0 || south != 0.0 {
+            *anchor = None;
             let step = PAN_RATE * goal.distance() * elapsed;
             goal.pan(ground, east * step, south * step);
         }
     }
+}
+
+/// The anchor a wheel step toward the near end takes: the drawn camera's
+/// point under the cursor, none when the cursor is none, outside the frame,
+/// or not finite, or its ray meets no ground.
+fn take_anchor(
+    drawn: &Camera,
+    ground: &TerrainMesh,
+    size: (u32, u32),
+    cursor: Option<[f32; 2]>,
+) -> Option<Anchor> {
+    let pixel = cursor?;
+    let place = drawn.cursor_ground(ground, pixel, size)?;
+    Some(Anchor {
+        place,
+        pixel,
+        frame: size,
+    })
 }
 
 /// Moves the drawn camera toward the goal by a drawn frame's elapsed time,
