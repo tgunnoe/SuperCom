@@ -436,7 +436,7 @@ look judges), and that the cursor's share is 0.5.
   renderer as one more number on the instance, which the head chose over a
   second list of factors: one list and one buffer, with nothing that two lists
   must keep in step. That changes two ratified clauses, REN-045 (an instance is
-  80 bytes) and REN-046 (it holds its factor, refused outside 0 to 1), and
+  80 bytes) and REN-046 (it holds its factor, refused unless above 0 and at most 1), and
   ADR-0017 gains a dated entry saying so. The lit and flat module reads past
   the factor, since an untextured unit's colour is already dimmed. The pixels
   agreed with the clause within 1 in 255 on the hardware adapter and on the
@@ -469,8 +469,9 @@ look judges), and that the cursor's share is 0.5.
   in every one, and the earlier query answered higher than the scan in 2,645 of
   them and never lower, 2,625 with the disc's centre outside the extent and 20
   with the centre exactly on the east edge, for example a disc of radius 20
-  about (40, 30) on a grid of 4 by 4 cells over 40 by 40, whose reach along the
-  first row is nothing and which still took a cell of that row. The new query
+  about (40, 30) on a grid of 4 by 4 cells over 40 by 40, which meets the
+  first row only at the south-east corner of its last cell and which still took
+  the vertex at (20, 0), a corner of no cell the disc meets. The new query
   follows the clause. The camera holds no hierarchy and no reference to the
   mesh. No test asserts a time. Measured once, on 2026-11-29, on one desktop
   machine, in a release build, and recomputed by no test, the worst settling
