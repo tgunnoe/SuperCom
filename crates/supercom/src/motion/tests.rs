@@ -310,6 +310,32 @@ fn supercom_wheel_zooms_toward_the_ground_under_the_cursor() {
     assert_eq!(anchor, Some(held));
 
     endings_of_the_anchor(held, &drawn, &mesh);
+    anchor_comes_from_the_drawn_camera(&mesh);
+}
+
+/// The anchor is the drawn camera's point under the cursor, not the goal's,
+/// when the two stand apart: another target and another distance.
+fn anchor_comes_from_the_drawn_camera(mesh: &TerrainMesh) {
+    let drawn = at(mesh, 60.0, 300.0, 300.0);
+    let mut goal = at(mesh, 100.0, 700.0, 650.0);
+    let cursor = [150.0, 60.0];
+    let from_drawn = drawn
+        .cursor_ground(mesh, cursor, SIZE)
+        .unwrap_or([f32::NAN; 3]);
+    let from_goal = goal
+        .cursor_ground(mesh, cursor, SIZE)
+        .unwrap_or([f32::NAN; 3]);
+    assert!(
+        (from_drawn[0] - from_goal[0]).abs() > 10.0,
+        "the two cameras see different ground under the cursor"
+    );
+    let mut anchor = None;
+    step_in(&drawn, mesh, &mut goal, &mut anchor, Some(cursor));
+    let place = anchor.map_or([f32::NAN; 3], |a| a.place);
+    assert!(
+        (0..3).all(|k| (place[k] - from_drawn[k]).abs() <= 1e-4),
+        "the anchor {place:?} is the drawn camera's {from_drawn:?}, not the goal's {from_goal:?}"
+    );
 }
 
 /// The endings of the anchor that are not a wheel step: Home, held keys
