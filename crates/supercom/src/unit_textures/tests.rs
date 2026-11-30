@@ -436,12 +436,26 @@ fn conformance_unit_textures_installed_read_only_what_is_drawn() {
     }
 }
 
-/// The blocks of a DXT1 file past its 128-byte header, each 8 bytes, that
-/// are in three-colour mode (the first endpoint at or below the second as
-/// 16-bit integers) and hold a texel of the code 3.
+/// The blocks of a DXT1 file's chain of levels, each 8 bytes, that are in
+/// three-colour mode (the first endpoint at or below the second as 16-bit
+/// integers) and hold a texel of the code 3. The chain is the levels the
+/// header names, each at least one block, from the first byte after the
+/// 128-byte header; a byte past the chain is not counted.
 fn transparent_blocks(raw: &[u8]) -> u64 {
-    raw.get(128..)
-        .unwrap_or_default()
+    let Ok(header) = supercom_dds::Header::parse(raw) else {
+        return 0;
+    };
+    let (mut width, mut height) = (header.width.max(1), header.height.max(1));
+    let mut chain = 0_usize;
+    for _ in 0..header.mip_count.max(1) {
+        let blocks = usize::try_from(width.div_ceil(4)).unwrap_or(usize::MAX)
+            * usize::try_from(height.div_ceil(4)).unwrap_or(usize::MAX);
+        chain = chain.saturating_add(blocks.saturating_mul(8));
+        (width, height) = ((width / 2).max(1), (height / 2).max(1));
+    }
+    let data = raw.get(128..).unwrap_or_default();
+    data.get(..chain)
+        .unwrap_or(data)
         .chunks_exact(8)
         .filter(|block| {
             let first = u16::from_le_bytes([block[0], block[1]]);
