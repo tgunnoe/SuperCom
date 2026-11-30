@@ -1926,6 +1926,160 @@ fn render_target_elevation_falls_with_the_zoom_to_the_ground() {
     assert!(close(eye_ground.target()[1], 7.0 - NEAR_RISE, 1e-4));
 }
 
+/// The highest vertex among the cells whose closed rectangle meets the
+/// closed disc, scanning every cell, written here from the clause alone:
+/// vertex `(i, j)` of the mesh is at `positions[j * (columns + 1) + i]`, and
+/// cell `(i, j)` spans `i * width / columns` to `(i + 1) * width / columns`
+/// along x and likewise along z.
+fn scanned_highest(mesh: &TerrainMesh, x: f32, z: f32, radius: f32) -> Option<f32> {
+    if !(x.is_finite() && z.is_finite() && radius.is_finite()) || radius < 0.0 {
+        return None;
+    }
+    let (columns, rows) = (mesh.columns, mesh.rows);
+    let edge = |k: u32, cells: u32, extent: f32| {
+        if k == cells {
+            extent
+        } else {
+            f32::from(u16::try_from(k).unwrap_or(u16::MAX)) * extent
+                / f32::from(u16::try_from(cells).unwrap_or(u16::MAX))
+        }
+    };
+    let vertex = |i: u32, j: u32| mesh.positions[to_usize(j * (columns + 1) + i)][1];
+    let mut highest: Option<f32> = None;
+    for j in 0..rows {
+        let (z0, z1) = (edge(j, rows, mesh.height), edge(j + 1, rows, mesh.height));
+        let along_z = (z0 - z).max(z - z1).max(0.0);
+        for i in 0..columns {
+            let (x0, x1) = (
+                edge(i, columns, mesh.width),
+                edge(i + 1, columns, mesh.width),
+            );
+            let along_x = (x0 - x).max(x - x1).max(0.0);
+            if along_x * along_x + along_z * along_z <= radius * radius {
+                let top = vertex(i, j)
+                    .max(vertex(i + 1, j))
+                    .max(vertex(i, j + 1))
+                    .max(vertex(i + 1, j + 1));
+                highest = Some(highest.map_or(top, |h| h.max(top)));
+            }
+        }
+    }
+    highest
+}
+
+/// The query's answer against a scan of every cell at every centre of a
+/// lattice about the extent, outside it included, and every radius of
+/// `radii`.
+fn query_equals_scan(mesh: &TerrainMesh, step: f32, radii: &[f32]) {
+    let steps = |extent: f32| {
+        let mut at = -3.0 * step;
+        let mut out = Vec::new();
+        while at <= extent + 3.0 * step {
+            out.push(at);
+            at += step;
+        }
+        out
+    };
+    for x in steps(mesh.width) {
+        for z in steps(mesh.height) {
+            for &r in radii {
+                assert_eq!(
+                    mesh.highest_within(x, z, r),
+                    scanned_highest(mesh, x, z, r),
+                    "centre ({x}, {z}), radius {r}"
+                );
+            }
+        }
+    }
+}
+
+// REN-159
+#[test]
+fn render_highest_within_equals_a_scan_of_every_cell_and_opens_few() {
+    // The literal grids of REN-141 and REN-143: the 4 by 4 grid of cells of
+    // 10 with a centre vertex at 30 and a corner at 7; a 12 by 7 grid of
+    // cells of 10 with a ridge band across its middle rows, a pit, and a
+    // peak over a floor of 4; and the 6 by 6 grid of peaks. Every centre
+    // and radius puts a cell edge exactly on the disc's edge somewhere, a
+    // disc wholly outside the map, a disc covering all of it, or a radius
+    // of 0.
+    let four = ok(TerrainMesh::build(&grid_map(
+        4,
+        4,
+        40.0,
+        40.0,
+        1.0,
+        |i, j| match (i, j) {
+            (2, 2) => 30,
+            (0, 0) => 7,
+            _ => 0,
+        },
+    )));
+    let ridge = ok(TerrainMesh::build(&grid_map(
+        12,
+        7,
+        120.0,
+        70.0,
+        1.0,
+        |i, j| match (i, j) {
+            (_, 3 | 4) => 40,
+            (9, 1) => -6,
+            (2, 5) => 90,
+            _ => 4,
+        },
+    )));
+    let integer_radii = [0.0, 2.5, 5.0, 10.0, 15.0, 25.0, 50.0, 100.0, 500.0];
+    query_equals_scan(&four, 5.0, &integer_radii);
+    query_equals_scan(&ridge, 5.0, &integer_radii);
+    query_equals_scan(&four, 3.7, &[0.0, 1.3, 7.07, 14.14, 33.3, 90.0]);
+    query_equals_scan(&peak_mesh(), 31.1, &[0.0, 12.5, 60.0, 130.0, 300.0, 800.0]);
+    // A radius below 0 and a centre or radius that is not finite have no
+    // answer.
+    for (x, z, r) in [
+        (5.0, 5.0, -0.5),
+        (f32::NAN, 5.0, 1.0),
+        (5.0, f32::INFINITY, 1.0),
+        (5.0, 5.0, f32::NAN),
+    ] {
+        assert_eq!(four.highest_within(x, z, r), None, "({x}, {z}) {r}");
+    }
+
+    // A grid of 1,024 cells a side, a disc covering most of it opens a
+    // number of blocks and cells far below the grid's million cells.
+    let samples = (0..=1024_i16)
+        .flat_map(|j| (0..=1024_i16).map(move |i| (i * 7 + j * 13) % 41))
+        .collect();
+    let big = ok(TerrainMesh::build(&supercom_scmap::Map {
+        width: 1024.0,
+        height: 1024.0,
+        version: 60,
+        preview: Vec::new(),
+        heightmap: supercom_scmap::Heightmap {
+            width: 1024,
+            height: 1024,
+            scale: 1.0,
+            samples,
+        },
+        strata: Vec::new(),
+        water: None,
+        terrain_program: String::new(),
+        low_mask: Vec::new(),
+        high_mask: Vec::new(),
+    }));
+    for (x, z, r) in [(512.0, 512.0, 500.0), (300.0, 700.0, 450.0)] {
+        let (answer, opened) = big.highest_within_opened(x, z, r);
+        assert_eq!(answer, scanned_highest(&big, x, z, r), "({x}, {z}) {r}");
+        assert!(
+            opened <= OPENED_BOUND,
+            "({x}, {z}) {r} opened {opened}, bound {OPENED_BOUND}"
+        );
+    }
+}
+
+/// The most blocks and cells a disc covering most of a grid of 1,024 cells a
+/// side may open: under 2 percent of the grid's 1,048,576 cells.
+const OPENED_BOUND: usize = 20_000;
+
 // REN-143
 #[test]
 fn render_clearance_and_clip_planes_hold_over_ridge_and_pit() {

@@ -201,6 +201,13 @@ impl TerrainMesh {
 }
 
 impl TerrainMesh {
+    /// As [`TerrainMesh::highest_within`], with the number of blocks and
+    /// cells the query opened, which a test reads instead of a clock.
+    #[must_use]
+    pub fn highest_within_opened(&self, x: f32, z: f32, radius: f32) -> (Option<f32>, usize) {
+        (self.highest_within(x, z, radius), usize::MAX)
+    }
+
     /// The highest drawn ground within `radius` of `(x, z)`: the highest
     /// vertex elevation among the cells whose closed rectangle meets the
     /// closed disc, a cell the disc meets only on its west or north edge
