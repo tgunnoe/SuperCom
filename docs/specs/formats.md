@@ -195,7 +195,7 @@ Per docs/adr/0018-textures-on-the-map.md, the decoder checks the header against 
 Per docs/adr/0018-textures-on-the-map.md, for 4,000 headers from a fixed-seed generator that keep the magic and a `dwSize` of 124, with width, height, and mip count drawn from 0, 1, 2, 2^31, the largest `u32`, and the generator's own words, a format drawn from the four decoded forms and a refused one, and 0 to 4,096 bytes of data, the size function of FMT-071 returns an error or a size of at most 8 bytes for each byte of data, and the decoder returns an error or levels whose sizes sum to exactly that size; at least 100 of the headers reach a size.
 
 **FMT-073** `design` `script:tools/spec_eval/formats/guards.py FMT-073`
-Per docs/adr/0018-textures-on-the-map.md, the texture decoder uses integer arithmetic only, so that every architecture computes the same bytes: the source of the `crates/dds` crate holds no `f32` or `f64` outside comments.
+Per docs/adr/0018-textures-on-the-map.md, the texture decoder uses integer arithmetic only, so that every architecture computes the same bytes: the source of the `crates/dds` crate holds no `f32` or `f64`, no path that begins with one, and no floating-point literal (a digit, a point, and a digit; an exponent form; or a float suffix such as `2f64` or `1.0_f32`) outside comments and string literals, which the guard checks on literal lines it must refuse and lines it must pass before it reads the source, so that it cannot go blind.
 
 ## Maps
 
