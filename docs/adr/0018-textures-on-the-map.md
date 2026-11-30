@@ -278,7 +278,8 @@ together, by the head's ruling of 2026-11-29. The camera of ADR-0016 stood its
 target on the plane at the map's highest point, which at the closest zoom
 left the eye 36.4 world units along the view from the ground over the
 committed log's map and 43.1 at the median over the 60 installed maps, where
-the design intends 8; the head's first look could not compare the ground
+the design intends 8 (both numbers were measured once, on 2026-11-29, over the
+install, and no test recomputes them); the head's first look could not compare the ground
 close up for want of zoom, and the head's words do not say which window zooms in
 less.
 The clauses are REN-009, REN-014, REN-036, REN-141, REN-142, REN-143, REN-144,
