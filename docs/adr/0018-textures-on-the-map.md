@@ -424,8 +424,9 @@ look judges), and that the cursor's share is 0.5.
   so that the ray through the anchor's pixel meets the anchor's place, in
   exactly 4 passes that each settle the elevation and clamp, so the count is
   fixed and the clamp's slip at the map's edge comes back as the clamp widens.
-  On flat ground the six cases of the clause end under the cursor within 1e-5
-  world units.
+  On flat ground the six cases of the clause ended under the cursor within
+  1e-5 world units when this was built, which is what was measured; the test
+  allows 0.01.
 - **A unit under construction is dimmed whole (REN-124, REN-138, REN-158).**
   The head wrote that a defence turret under construction "shows it fully
   textured as if it were already constructed", and chose "Dim the whole unit":
@@ -439,8 +440,9 @@ look judges), and that the cursor's share is 0.5.
   80 bytes) and REN-046 (it holds its factor, refused outside 0 to 1), and
   ADR-0017 gains a dated entry saying so. The lit and flat module reads past
   the factor, since an untextured unit's colour is already dimmed. The pixels
-  agree with the clause within 1 in 255 on the hardware adapter and on the
-  software driver.
+  agreed with the clause within 1 in 255 on the hardware adapter and on the
+  software driver when this was built, which is what was measured; the test
+  allows 2 in 255.
 - **The frame's time and inputs (REN-154, REN-160).** The window used to step
   the cameras before it asked for the frame's texture, and a frame whose
   texture did not come was not told to the clock, so after an occlusion the
@@ -462,10 +464,20 @@ look judges), and that the cursor's share is 0.5.
   clause's, the highest vertex among the cells whose closed rectangle meets the
   closed disc. A disc over most of a grid of 1,024 cells a side opens 15,957
   blocks and cells, against a bound of 20,000 and the grid's million cells.
-  The scan it replaces answered a disc that overlaps the extent's bounding box
-  without meeting a cell, where the clause says there is none; the new query
+  A comparison made once, recomputed by no test, took each cell's rectangle
+  from its own drawn vertices and compared the new query with a scan of every
+  cell over 168,000 discs on 42 literal grids: the new query equalled the scan
+  in every one, and the earlier query answered higher than the scan in 2,645 of
+  them and never lower, 2,625 with the disc's centre outside the extent and 20
+  with the centre exactly on the east edge, for example a disc of radius 20
+  about (40, 30) on a grid of 4 by 4 cells over 40 by 40, whose reach along the
+  first row is nothing and which still took a cell of that row. The new query
   follows the clause. The camera holds no hierarchy and no reference to the
-  mesh, and the release timing is the composer's to take, not asserted.
+  mesh. No test asserts a time. Measured once, on 2026-11-29, on one desktop
+  machine, in a release build, and recomputed by no test, the worst settling
+  step across the zoom takes 0.10 to 0.15 ms on the six installed maps of 2,048
+  cells a side, where it took 4.6 to 9.9 ms, and 0.07 ms on the maps of 1,024
+  cells a side, where it took 0.5 to 2.3 ms.
 - **What the short look judges.** The feel of the cursor's hold against the
   original, a unit under construction reading as unfinished, and the cap of
   0.25 seconds are this project's choices, and the head's short look at them
