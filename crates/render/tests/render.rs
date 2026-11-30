@@ -2068,8 +2068,12 @@ fn render_highest_within_equals_a_scan_of_every_cell_and_opens_few() {
         low_mask: Vec::new(),
         high_mask: Vec::new(),
     }));
-    for (x, z, r) in [(512.0, 512.0, 500.0), (300.0, 700.0, 450.0)] {
+    for (x, z, r, count) in [(512.0, 512.0, 500.0, 15_957), (300.0, 700.0, 450.0, 7_097)] {
         let (answer, opened) = big.highest_within_opened(x, z, r);
+        assert_eq!(
+            opened, count,
+            "({x}, {z}) {r} opens {opened} blocks and cells"
+        );
         assert_eq!(answer, scanned_highest(&big, x, z, r), "({x}, {z}) {r}");
         assert!(
             opened <= OPENED_BOUND,
