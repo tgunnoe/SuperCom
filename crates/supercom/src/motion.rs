@@ -193,6 +193,11 @@ pub fn apply_frame(
                 fast,
                 cursor,
             } => {
+                // A count that is not finite is no step: neither camera
+                // moves and the anchor stays.
+                if !lines.is_finite() {
+                    continue;
+                }
                 let speed = if fast {
                     ZoomSpeed::Fast
                 } else {
