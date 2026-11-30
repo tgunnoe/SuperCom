@@ -737,7 +737,7 @@ fn supercom_a_frame_that_draws_no_image_changes_neither_camera_and_drops_its_inp
     let (_, step) = frame_outcome(after, Image::Drawn, 1.0);
     assert_eq!(
         step,
-        Some(Step {
+        Some(CameraStep {
             inputs: Vec::new(),
             held: east,
             seconds: None
@@ -748,7 +748,7 @@ fn supercom_a_frame_that_draws_no_image_changes_neither_camera_and_drops_its_inp
     // are ended by it.
     carried.clock = Clock::default();
     let (after, step) = frame_outcome(carried.clone(), Image::Drawn, 0.0);
-    let step = step.unwrap_or(Step {
+    let step = step.unwrap_or(CameraStep {
         inputs: Vec::new(),
         held: Held::default(),
         seconds: None,

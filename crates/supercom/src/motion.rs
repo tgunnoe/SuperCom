@@ -100,13 +100,14 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// The seconds since the previous drawn frame, for a frame drawn at
-    /// `now` seconds, or none for the first and for the one after a frame
-    /// that was not drawn.
+    /// The seconds since the previous drawn frame, at most
+    /// [`MAX_FRAME_SECONDS`], for a frame drawn at `now` seconds, or none
+    /// for the first, for the one after a frame that was not drawn, and for
+    /// a clock that went backwards.
     pub fn drawn(&mut self, now: f64) -> Option<f32> {
         let previous = self.last.replace(now);
         let elapsed = now - previous?;
-        (elapsed >= 0.0 && elapsed.is_finite()).then(|| narrow(elapsed))
+        (elapsed >= 0.0 && elapsed.is_finite()).then(|| narrow(elapsed.min(MAX_FRAME_SECONDS)))
     }
 
     /// Notes a frame that drew nothing.
@@ -124,6 +125,9 @@ impl Clock {
 fn narrow(seconds: f64) -> f32 {
     seconds as f32
 }
+
+/// The longest time, in seconds, one drawn frame applies (REN-154).
+pub const MAX_FRAME_SECONDS: f64 = 0.25;
 
 /// How far the cursor may move from the anchor's pixel, in pixels, before
 /// the anchor ends (REN-148).
@@ -243,10 +247,6 @@ fn take_anchor(
 }
 
 /// What the window carries from one frame to the next toward the cameras.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the window calls it in the commit that follows")
-)]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Carried {
     /// The time between drawn frames.
@@ -260,12 +260,8 @@ pub struct Carried {
 }
 
 /// What a drawn frame applies to the cameras.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the window calls it in the commit that follows")
-)]
 #[derive(Clone, Debug, PartialEq)]
-pub struct Step {
+pub struct CameraStep {
     /// The inputs gathered for the frame, in order.
     pub inputs: Vec<Input>,
     /// The pan keys held or tapped.
@@ -276,10 +272,6 @@ pub struct Step {
 
 /// What a frame did, as the window learns it: it drew an image or it did
 /// not.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the window calls it in the commit that follows")
-)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Image {
     /// The frame plan drew and the surface gave its texture.
@@ -290,15 +282,35 @@ pub enum Image {
 }
 
 /// What a frame at `now` seconds does to the cameras' carried state and
-/// what it applies to them.
+/// what it applies to them (REN-154, REN-160): a drawn frame steps with the
+/// inputs gathered, the keys held, and the time since the last drawn frame,
+/// then forgets the inputs and the taps; a frame that draws no image steps
+/// nothing, is told to the clock as skipped, drops its inputs, and ends the
+/// anchor, leaving the keys as they were.
 #[must_use]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the window calls it in the commit that follows")
-)]
-pub fn frame_outcome(carried: Carried, image: Image, now: f64) -> (Carried, Option<Step>) {
-    let _ = (image, now);
-    (carried, None)
+pub fn frame_outcome(
+    mut carried: Carried,
+    image: Image,
+    now: f64,
+) -> (Carried, Option<CameraStep>) {
+    match image {
+        Image::None => {
+            carried.clock.skipped();
+            carried.pending.clear();
+            carried.anchor = None;
+            (carried, None)
+        }
+        Image::Drawn => {
+            let seconds = carried.clock.drawn(now);
+            let step = CameraStep {
+                inputs: std::mem::take(&mut carried.pending),
+                held: carried.held,
+                seconds,
+            };
+            carried.held = carried.held.frame_over();
+            (carried, Some(step))
+        }
+    }
 }
 
 /// Moves the drawn camera toward the goal by a drawn frame's elapsed time,
