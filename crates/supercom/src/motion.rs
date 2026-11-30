@@ -242,6 +242,65 @@ fn take_anchor(
     })
 }
 
+/// What the window carries from one frame to the next toward the cameras.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the window calls it in the commit that follows")
+)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Carried {
+    /// The time between drawn frames.
+    pub clock: Clock,
+    /// The wheel and strategic inputs since the last frame.
+    pub pending: Vec<Input>,
+    /// The pan keys held now and those tapped since the last drawn frame.
+    pub held: Held,
+    /// The place the cursor first pointed at in the wheel's gesture.
+    pub anchor: Option<Anchor>,
+}
+
+/// What a drawn frame applies to the cameras.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the window calls it in the commit that follows")
+)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    /// The inputs gathered for the frame, in order.
+    pub inputs: Vec<Input>,
+    /// The pan keys held or tapped.
+    pub held: Held,
+    /// The time to apply, none when no time has passed that counts.
+    pub seconds: Option<f32>,
+}
+
+/// What a frame did, as the window learns it: it drew an image or it did
+/// not.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the window calls it in the commit that follows")
+)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Image {
+    /// The frame plan drew and the surface gave its texture.
+    Drawn,
+    /// The frame plan did not draw, or the surface gave no texture:
+    /// occluded, outdated or lost, retried, or failed.
+    None,
+}
+
+/// What a frame at `now` seconds does to the cameras' carried state and
+/// what it applies to them.
+#[must_use]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the window calls it in the commit that follows")
+)]
+pub fn frame_outcome(carried: Carried, image: Image, now: f64) -> (Carried, Option<Step>) {
+    let _ = (image, now);
+    (carried, None)
+}
+
 /// Moves the drawn camera toward the goal by a drawn frame's elapsed time,
 /// not at all when there is none.
 pub fn glide(drawn: &mut Camera, goal: &Camera, ground: &TerrainMesh, seconds: Option<f32>) {

@@ -647,33 +647,166 @@ fn supercom_glide_brings_the_drawn_camera_to_the_goal() {
     assert_eq!((a, b), (a_before, b_before));
 }
 
-/// A frame that draws nothing changes neither camera and the time applied
-/// in a drawn frame is the time since the previous drawn frame, none for
-/// the first and for the one after a frame that drew nothing.
+/// What `frame_outcome` makes of one frame at `now`: whether it steps the
+/// cameras and the seconds it applies, and the carried state it leaves.
+fn frame_at(carried: &mut Carried, image: Image, now: f64) -> (bool, Option<f32>) {
+    let (after, step) = frame_outcome(std::mem::take(carried), image, now);
+    *carried = after;
+    (step.is_some(), step.and_then(|step| step.seconds))
+}
+
+/// The time a drawn frame applies is the time since the previous drawn
+/// frame, capped at 0.25 seconds: none for the first drawn frame, none for
+/// the one after a frame that drew no image, none for a clock that went
+/// backwards, and 0.25 for a frame longer than that.
 #[test]
 fn supercom_clock_applies_the_time_since_the_previous_drawn_frame() {
-    let mut clock = Clock::default();
-    assert_eq!(clock.drawn(10.0), None, "the first drawn frame has no time");
-    let second = clock.drawn(10.016);
+    let mut carried = Carried::default();
+    assert_eq!(frame_at(&mut carried, Image::Drawn, 0.0), (true, None));
+    let second = frame_at(&mut carried, Image::Drawn, 0.016);
     assert!(
-        second.is_some_and(|t| (t - 0.016).abs() <= 1e-4),
+        second.0 && second.1.is_some_and(|t| (t - 0.016).abs() <= 1e-6),
         "{second:?}"
     );
-    let third = clock.drawn(10.5);
-    assert!(
-        third.is_some_and(|t| (t - 0.484).abs() <= 1e-4),
-        "{third:?}"
-    );
-    // A frame not drawn: the next drawn frame has no time, and the one
+    // A frame whose texture was not acquired applies nothing and is told to
+    // the clock as skipped: the next drawn frame has no time, and the one
     // after it has its own.
+    assert_eq!(frame_at(&mut carried, Image::None, 0.5), (false, None));
+    assert_eq!(frame_at(&mut carried, Image::Drawn, 1.0), (true, None));
+    let after = frame_at(&mut carried, Image::Drawn, 1.016);
+    assert!(
+        after.0 && after.1.is_some_and(|t| (t - 0.016).abs() <= 1e-6),
+        "{after:?}"
+    );
+    // A stall is capped, however long.
+    let capped = frame_at(&mut carried, Image::Drawn, 3.0);
+    assert_eq!(capped, (true, Some(0.25)), "a frame of 1.984 seconds");
+    let exact = frame_at(&mut carried, Image::Drawn, 3.25);
+    assert_eq!(exact, (true, Some(0.25)), "a frame of 0.25 seconds");
+    // Two frames that drew no image are as one.
+    assert_eq!(frame_at(&mut carried, Image::None, 4.0), (false, None));
+    assert_eq!(frame_at(&mut carried, Image::None, 4.1), (false, None));
+    assert_eq!(frame_at(&mut carried, Image::Drawn, 5.0), (true, None));
+    // A clock that went backwards gives no time.
+    assert_eq!(frame_at(&mut carried, Image::Drawn, 4.0), (true, None));
+
+    // The clock itself: the same rule, a frame of 0.484 seconds capped.
+    let mut clock = Clock::default();
+    assert_eq!(clock.drawn(10.0), None);
+    assert_eq!(clock.drawn(10.5), Some(0.25));
+    assert!(
+        clock
+            .drawn(10.516)
+            .is_some_and(|t| (t - 0.016).abs() <= 1e-4)
+    );
     clock.skipped();
     assert_eq!(clock.drawn(60.0), None, "a window minimized does not jump");
-    let after = clock.drawn(60.01);
-    assert!(after.is_some_and(|t| (t - 0.01).abs() <= 1e-4), "{after:?}");
-    // Two skipped frames are as one.
-    clock.skipped();
-    clock.skipped();
-    assert_eq!(clock.drawn(61.0), None);
-    // A clock that went backwards gives no time.
-    assert_eq!(clock.drawn(60.0), None);
+}
+
+/// A frame that draws no image changes neither camera: it applies no step,
+/// is told to the clock as skipped, drops the inputs gathered for it, and
+/// ends the anchor, while the keys held and tapped stay as they were; a
+/// held key across a skipped stretch moves the goal by nothing on return
+/// and then at its rate; a wheel gathered before a drawn frame is applied by
+/// it, and one gathered before a frame that draws no image is not applied by
+/// the next drawn frame.
+#[test]
+fn supercom_a_frame_that_draws_no_image_changes_neither_camera_and_drops_its_inputs() {
+    let mesh = big();
+    let drawn = at(&mesh, 200.0, 500.0, 500.0);
+    let anchor = Anchor {
+        place: [500.0, 3.0, 500.0],
+        pixel: [100.0, 100.0],
+        frame: SIZE,
+    };
+    let east = Held::default().after(KeyChange::Press(Direction::East));
+    let mut carried = Carried {
+        pending: vec![wheel(1.0, false, Some([100.0, 100.0])), Input::Strategic],
+        held: east,
+        anchor: Some(anchor),
+        ..Carried::default()
+    };
+    // The frame draws no image: no step, the inputs dropped, the anchor
+    // ended, the keys and the taps as they were.
+    let (after, step) = frame_outcome(carried.clone(), Image::None, 0.5);
+    assert_eq!(step, None);
+    assert_eq!(after.pending, Vec::new());
+    assert_eq!(after.anchor, None);
+    assert_eq!(after.held, east);
+    // The next drawn frame applies none of them and no time.
+    let (_, step) = frame_outcome(after, Image::Drawn, 1.0);
+    assert_eq!(
+        step,
+        Some(Step {
+            inputs: Vec::new(),
+            held: east,
+            seconds: None
+        })
+    );
+
+    // A wheel gathered before a drawn frame is applied by it, and the taps
+    // are ended by it.
+    carried.clock = Clock::default();
+    let (after, step) = frame_outcome(carried.clone(), Image::Drawn, 0.0);
+    let step = step.unwrap_or(Step {
+        inputs: Vec::new(),
+        held: Held::default(),
+        seconds: None,
+    });
+    assert_eq!(step.inputs, carried.pending);
+    assert_eq!(after.pending, Vec::new());
+    assert_eq!(after.held, east.frame_over());
+    assert_eq!(after.anchor, Some(anchor), "a drawn frame keeps the anchor");
+
+    // A key held from 0.016 to 1.016 moves the goal by nothing on return,
+    // and then at the rate for 0.016 seconds.
+    let mut carried = Carried {
+        held: east,
+        ..Carried::default()
+    };
+    let mut goal = drawn;
+    let mut taken = None;
+    for (at, (image, now)) in [
+        (Image::Drawn, 0.0),
+        (Image::Drawn, 0.016),
+        (Image::None, 0.5),
+        (Image::Drawn, 1.016),
+        (Image::Drawn, 1.032),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (after, step) = frame_outcome(carried, image, now);
+        carried = after;
+        if let Some(step) = step {
+            let mut anchor = carried.anchor;
+            apply_frame(
+                &mut goal,
+                &drawn,
+                &mesh,
+                SIZE,
+                FrameInput {
+                    inputs: &step.inputs,
+                    held: step.held,
+                    seconds: step.seconds,
+                },
+                &mut anchor,
+            );
+            if at == 3 {
+                taken = Some(goal.target()[0]);
+            }
+        }
+    }
+    // The return frame moved it by nothing past the first two frames'
+    // 0.016 seconds (1.0 x 200 x 0.016 = 3.2 east).
+    assert!(
+        taken.is_some_and(|x| (x - 503.2).abs() <= 1e-3),
+        "on return the goal stood at {taken:?}"
+    );
+    // Then 0.016 seconds more at the rate.
+    assert!(
+        (goal.target()[0] - 506.4).abs() <= 1e-3,
+        "{:?}",
+        goal.target()
+    );
 }
