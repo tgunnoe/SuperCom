@@ -2034,6 +2034,7 @@ fn render_highest_within_equals_a_scan_of_every_cell_and_opens_few() {
     query_equals_scan(&four, 3.7, &[0.0, 1.3, 7.07, 14.14, 33.3, 90.0]);
     query_equals_scan(&peak_mesh(), 31.1, &[0.0, 12.5, 60.0, 130.0, 300.0, 800.0]);
     highest_vertex_on_an_edge();
+    grids_of_three_shapes();
     // A radius below 0 and a centre or radius that is not finite have no
     // answer.
     for (x, z, r) in [
@@ -2109,6 +2110,25 @@ fn highest_vertex_on_an_edge() {
             "the disc over the last block, vertex ({column}, {row})"
         );
         query_equals_scan(&mesh, 5.0, &[0.0, 5.0, 10.0, 25.0, 100.0]);
+    }
+}
+
+/// Grids of three shapes, one of them not square and two with an odd count of
+/// cells along an axis, whose heights follow a fixed arithmetic sequence.
+fn grids_of_three_shapes() {
+    for (columns, rows) in [(8_u8, 8_u8), (13, 6), (5, 11)] {
+        let mesh = ok(TerrainMesh::build(&grid_map(
+            columns,
+            rows,
+            f32::from(columns) * 10.0,
+            f32::from(rows) * 10.0,
+            1.0,
+            |i, j| {
+                let (i, j) = (i16::from(i), i16::from(j));
+                ((i * 7 + j * 13 + i * j * 3) % 29) * 5 - 40
+            },
+        )));
+        query_equals_scan(&mesh, 5.0, &[0.0, 2.5, 5.0, 10.0, 15.0, 25.0, 50.0, 500.0]);
     }
 }
 
