@@ -32,18 +32,21 @@ window system's events into inputs and draws, is reached by no headless test
 and is tried only when a display is available, so a person's run is its
 evaluator (the record's section Known at ratification says what the run at its
 ratification covered); a graphics device lost by the driver is reported by
-nothing (issue 74 of https://github.com/tgunnoe/SuperCom); the forge's runner
-has no graphics adapter, so every `conformance_gpu_` test skips there and
-REN-029's parse and validation are the only check the shader gets (issue 77 of
-https://github.com/tgunnoe/SuperCom); two sentences, REN-035's order of the fit
+nothing (issue 74 of https://github.com/tgunnoe/SuperCom); the forge's
+gate job has no graphics adapter, so its `conformance_gpu_` tests skip there,
+and a job of the forge's own, which requires an adapter, runs them on a software
+driver, so the shader meets a rasterizer there and on a person's hardware as
+well as in REN-029's parse and validation; two sentences, REN-035's order of the fit
 check before the mesh and REN-040's last, are reached by no test (issue 78 of
 https://github.com/tgunnoe/SuperCom); the three installed maps of 4096 cells a
 side are refused and not drawn (issue 69); decals, shadows,
 water effects, fog of war, strategic icons, and post-processing are later
-slices, and so are textures, animation, and levels of detail for unit meshes: a
-mesh is drawn untextured, at rest, from its lod0 geometry alone (the terrain's
-own ground textures and masks are the section The textured terrain; what it
-still leaves out is stated there); the renderer's
+slices, and so are animation and levels of detail for unit meshes: a mesh is
+drawn at rest, from its lod0 geometry alone, with its colour and second
+textures when its kind has a pair that loads and in its army's colour alone
+otherwise (the unit textures are the section The textured units, and the
+terrain's own ground textures and masks the section The textured terrain; what
+they still leave out is stated there); the renderer's
 refusal of a short normal (REN-086) ends a run whose kinds include UXB0008 or
 UXB0009, and mending installed normals is not done; the frame the replay run's
 window draws is tried in a nested compositor and by a person, while its
@@ -135,7 +138,10 @@ On the installed map SCMP_012 the terrain grid MUST have 66,049 vertices and 393
 
 The renderer draws into a texture view of one format it was built for. A
 `conformance_gpu_` test depends on an adapter and not on the install, except
-the two that read the installed maps and call `require_game` first.
+the six that read the installed game and call `require_game` first: the four
+whose names hold `installed`, and
+`conformance_gpu_replay_start_draws_each_commander_in_its_army_colour` and
+`conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour`.
 
 **REN-019** `design` `test:conformance_gpu_one_draw_function_fills_views_of_any_size`
 A renderer MUST be built for one target texture format and MUST draw a frame for a camera into any texture view of that format, of any positive size, through one function that is the only draw path, so the offscreen tests and the windowed mode run the same code; it MUST write the camera's view-projection matrix (REN-008) into the shader's uniform as given, without transposing it or projecting by itself. The test draws one scene into two offscreen views of different sizes through that function and expects terrain pixels in both (docs/adr/0016-first-light-renderer.md).
@@ -344,9 +350,10 @@ The replay run draws each unit as the game's own lod0 mesh, lit, in its army's
 colour, when the camera is near, and as its marker otherwise. The kinds of the
 start state and the build orders are resolved before the window, through the
 archive, blueprint, and mesh loaders only; the renderer learns nothing of what
-a model depicts. A mesh is drawn untextured, without animation, from its stored
-coordinates, with one forward yaw and the blueprint's scale. The record is
-docs/adr/0017-units-on-the-map.md.
+a model depicts. A mesh is drawn without animation, from its stored
+coordinates, with one forward yaw and the blueprint's scale, and with its
+textures when its kind has a pair that loads (the section The textured units).
+The record is docs/adr/0017-units-on-the-map.md.
 
 **REN-077** `game-data` `test:conformance_unit_meshes_sizes_and_scales`
 For each of the five unit kinds the committed log names, ueb1103, ueb2101, uel0001, urb1101, and url0001, the installed game holds a lod0 mesh at `units/<ID>/<ID>_lod0.scm` and a blueprint at `units/<ID>/<ID>_unit.bp`, found without regard to case. The meshes hold, in that order, 1,660 vertices and 2,952 indices, 1,476 and 2,370, 5,807 and 10,458, 606 and 1,128, and 8,702 and 17,202, with no index at or past its vertex count, and the blueprints hold a `Display.UniformScale` of 0.06, 0.155, 0.105, 0.225, and 0.16. The test reads them through the archive, mesh, and blueprint loaders and needs the install.
