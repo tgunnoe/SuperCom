@@ -113,7 +113,7 @@ docs/specs/render.md; this section records each choice and its ground.
   that the largest value under such a slot on the installed maps is 34 of 255,
   which weighs nothing, so skipping and weighing are one drawing on every
   installed map.
-- **The tiling rule is PROVISIONAL.** One repeat of a layer covers its stored
+- **The tiling rule (REN-099, REN-100).** One repeat of a layer covers its stored
   scale in world units on each axis (REN-099, REN-100). The original's shader
   multiplies by a factor the engine sets and does not say how the factor comes
   from the stored scale. The rule is the one the FAF map editor's preview
@@ -121,9 +121,9 @@ docs/specs/render.md; this section records each choice and its ground.
   Assets/Scripts/Ozone SCMAP Code/ScmapEditor.cs, lines 477, 493 to 500, and
   514, and it fits the installed scales: 4 for most layers, and 26.25 and 128
   for slot 9 on SCMP_012 and SCMP_016, on maps 256 units wide. The head
-  accepted it as provisional on 2026-11-26. Its evaluator is the first look,
-  the head's run of the binary on SCMP_012, SCMP_016, and the replay beside
-  the original, which asks whether the size of the ground's pattern matches.
+  accepted it as provisional on 2026-11-26, and the second look of 2026-11-29
+  judged it perfect up close, which ends the marking; the section After the
+  second look says so.
 - **The colour rule is this project's choice (REN-101, REN-102).** The
   original names no colour-space conversion. Textures and masks are uploaded
   as stored bytes in a format that applies none, the layers are blended as
@@ -233,12 +233,12 @@ but 0, and any shadow stay out.
   filtered with the levels and the pixel tests' are nearest, the sampler's
   filtering being the only difference (REN-129). The second look judges the
   orientation.
-- **An unfinished unit's dimming reaches only its army-colour parts
-  (REN-138).** The binary already hands a lit instance the army's colour dimmed
-  by the unit's progress (REN-088); under the tint that colour is laid in only
-  where the second alpha is set, so the rest of a unit under construction is
-  not dimmed. This is this project's choice, and the second look asks whether
-  such a unit still reads as unfinished.
+- **An unfinished unit's dimming (REN-138).** The binary hands a lit instance
+  the army's colour dimmed by the unit's progress (REN-088). The first
+  reading dimmed only the parts the second texture's alpha lays that colour in,
+  and the second look found a turret under construction looking finished; the
+  whole unit is now dimmed, by a factor the instance carries, as the section
+  After the second look records.
 - **The families (REN-131).** A kind's family is the first ShaderName of its
   blueprint's Display.Mesh.LODs, read through the parsed blueprint as the
   scale is, and the recorded families are Unit, Insect, and Aeon, whose
@@ -330,13 +330,12 @@ and its ground.
 - **Zooming in moves toward the cursor (REN-146, REN-147, REN-148).** The head
   observed that the original's zoom in only moves the view toward the cursor
   and that zooming out goes straight back. The ray from the drawn camera's eye
-  through the cursor's pixel finds the drawn surface as REN-146 states; a step toward
-  the near end moves the goal's target toward that point by 0.5 of the share of
-  the distance the step covers, then the clamp of REN-013 applies. The share
-  is strictly between 0 and 1 so the point drifts toward the screen's centre
-  and is not held under the cursor, as the head saw; 0.5 is this project's
-  choice, which the look judges. A step out, a cursor that is not in the
-  window, and a ray that meets no ground take the straight zoom.
+  through the cursor's pixel finds the drawn surface as REN-146 states. The
+  first reading moved the goal's target a share of the way toward that point at
+  each step and left the pointed place out of view over a whole zoom; the
+  section After the second look records the rule that replaced it. A step out,
+  a cursor that is not in the window, and a ray that meets no ground take the
+  straight zoom.
 - **The glide and the held keys (REN-036, REN-149, REN-150, REN-151, REN-152, REN-153, REN-154).** Input moves a
   goal camera and the camera that is drawn approaches it each drawn frame by
   one fraction, 1 - exp(-t / 0.08 seconds), of the remaining distance and
@@ -385,6 +384,92 @@ and its ground.
   compares with the original, the ground's pattern compared close up (the
   tiling rule, still provisional), the cursor's share of 0.5, the feel of the
   glide and of a held pan, and whether structures face south.
+
+### After the second look
+
+The second look of 2026-11-29 was the head's one look at the textured units and
+the fixes together, beside the original. The head's answers and choices are in
+the three observation records REN-147.toml, REN-099.toml, and REN-080.toml of
+tools/spec_eval/sim/observed/, each under a table named look_2026_11_29, with
+the build and platform of the October record by the head's "yes" to the same
+setup and the maps compared "not stated by the observer". This section replaces
+two statements of the camera section above: that the tiling rule stays
+provisional (the bullets on the first look's records and on what the second
+look judges), and that the cursor's share is 0.5.
+
+- **The tiling rule is no longer provisional (REN-099).** The head wrote "the
+  grounds pattern up close is perfect!" beside the original, which answers the
+  close comparison the first look could not make. The rule stands as built,
+  with no number moved, and its marking is gone from the clause and from the
+  bullet above. The same answer judged the closest zoom, "the zoom is about as
+  close", which stays as built (REN-145), and the facing: "turrets face south,
+  not sure how to check the labs for you", so REN-080 records that the second
+  look saw turrets face south and judged no other structure.
+- **The cursor holds the pointed place (REN-147, REN-148).** The head wrote
+  that in the original the view "always ended up pretty much where the cursor
+  was pointed", and that here "i zoom into a corner of the map and i don't see
+  the corner!". Every rule that moves the target a share of the way toward a
+  point taken afresh at each step leaves the place out of view, because the
+  share is exact only for a view direction that does not change and the pitch
+  falls from 90 to 35 degrees over the range; a rule with no memory that
+  re-casts after each step loses the place for good once the clamp of REN-013
+  has made it slip. The head chose "Keep it under the cursor": the place under
+  the cursor when the zoom in starts is still under it when it stops, as far as
+  the map's edge allows, the glide letting it lag during the motion. The
+  binary therefore remembers the place first pointed at, an anchor of its
+  motion module that ends on the cursor moving more than 2 pixels, a step out,
+  held pan keys moving the goal, Home, the cursor leaving, the focus lost, the
+  size changing, or a frame that draws no image; the camera stays a small
+  value and holds none. Each step toward the near end solves the goal's target
+  so that the ray through the anchor's pixel meets the anchor's place, in
+  exactly 4 passes that each settle the elevation and clamp, so the count is
+  fixed and the clamp's slip at the map's edge comes back as the clamp widens.
+  On flat ground the six cases of the clause end under the cursor within 1e-5
+  world units.
+- **A unit under construction is dimmed whole (REN-124, REN-138, REN-158).**
+  The head wrote that a defence turret under construction "shows it fully
+  textured as if it were already constructed", and chose "Dim the whole unit":
+  darkened from 40 percent at the start to full when complete, as flat-coloured
+  units were before textures. The textured fragment is the factor f times the
+  colour of REN-124 for the army colour undimmed, c over f, so a fully army
+  coloured texel shows the instance's colour itself. The factor reaches the
+  renderer as one more number on the instance, which the head chose over a
+  second list of factors: one list and one buffer, with nothing that two lists
+  must keep in step. That changes two ratified clauses, REN-045 (an instance is
+  80 bytes) and REN-046 (it holds its factor, refused outside 0 to 1), and
+  ADR-0017 gains a dated entry saying so. The lit and flat module reads past
+  the factor, since an untextured unit's colour is already dimmed. The pixels
+  agree with the clause within 1 in 255 on the hardware adapter and on the
+  software driver.
+- **The frame's time and inputs (REN-154, REN-160).** The window used to step
+  the cameras before it asked for the frame's texture, and a frame whose
+  texture did not come was not told to the clock, so after an occlusion the
+  next drawn frame applied the whole time away and every input gathered
+  meanwhile. A frame now steps the cameras only after its texture is acquired
+  and one pure function decides the step; a frame that draws no image applies
+  nothing, is told to the clock as skipped, drops its inputs, and ends the
+  anchor. The time a drawn frame applies is capped at 0.25 seconds, so neither
+  the glide nor a held key moves the view by a stall. The cap is this
+  project's choice, which the head's short look judges. The replay's own
+  clock, which paces the simulation, is untouched.
+- **A faster highest-ground query (REN-159).** The camera derives its elevation
+  from the ground in every drawn frame and the query scanned every cell its
+  disc touched, 4.6 to 9.9 milliseconds in the worst step on the installed
+  maps of 2,048 cells a side. The head lifted the ban on performance work for
+  this query alone. The mesh builds a hierarchy of block maxima once; a block
+  the disc misses is skipped, a block it covers answers by its maximum, and
+  only the blocks its edge crosses are opened, with the answer exactly the
+  clause's, the highest vertex among the cells whose closed rectangle meets the
+  closed disc. A disc over most of a grid of 1,024 cells a side opens 15,957
+  blocks and cells, against a bound of 20,000 and the grid's million cells.
+  The scan it replaces answered a disc that overlaps the extent's bounding box
+  without meeting a cell, where the clause says there is none; the new query
+  follows the clause. The camera holds no hierarchy and no reference to the
+  mesh, and the release timing is the composer's to take, not asserted.
+- **What the short look judges.** The feel of the cursor's hold against the
+  original, a unit under construction reading as unfinished, and the cap of
+  0.25 seconds are this project's choices, and the head's short look at them
+  is their evaluator.
 
 ## Consequences
 
