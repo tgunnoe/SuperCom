@@ -15,3 +15,11 @@ beside_the_original_words                 = "yes running beside. i checked the r
 colour_and_brightness_words               = "color and brightness against the original looks good"
 pattern_size_compared_at_the_closest_zoom = false
 pattern_size_words                        = "pattern size looks good, but the zoom doesn't zoom in as much on the original, so i cant compare it directly that close. its about the same, except i think smoother on the outside of the viewed circular area than the original"
+
+[look_2026_11_29]
+build                    = "Supreme Commander: Forged Alliance, Steam build 2845"
+build_and_platform_basis = "the build and platform are those of tools/spec_eval/sim/observed/SIM-087.toml, resting on the head's 'yes' to the question whether the setup was October's"
+date                     = "2026-11-29"
+maps_compared            = "not stated by the observer"
+pattern_up_close_words   = "the grounds pattern up close is perfect!"
+platform                 = "Linux, Proton 11.0-100"
