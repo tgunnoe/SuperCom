@@ -2747,6 +2747,24 @@ fn render_zoom_toward_keeps_the_pointed_place_under_the_cursor() {
             pixel: [f32::INFINITY, 1.0],
             ..place
         },
+        // A pixel outside the frame of 1600 by 900: past the width, past
+        // the height, and below 0.
+        Anchor {
+            pixel: [1600.5, 450.0],
+            ..place
+        },
+        Anchor {
+            pixel: [800.0, 900.5],
+            ..place
+        },
+        Anchor {
+            pixel: [-0.5, 450.0],
+            ..place
+        },
+        Anchor {
+            pixel: [800.0, -0.5],
+            ..place
+        },
     ] {
         let mut camera = at_50;
         camera.zoom_toward(&flat, -2.0, ZoomSpeed::Normal, Some(bad));
