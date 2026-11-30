@@ -3059,6 +3059,48 @@ fn conformance_gpu_mask_lookup_divides_by_each_extent_on_a_map_that_is_not_squar
     }
 }
 
+/// Pins REN-093's weight on the shader, where the pure test pins it on the
+/// CPU: a layer of 255 in the first channel, blended over a base of 0 by a
+/// mask byte of 160 or 191, shows the weight twice the value less one,
+/// 65/255 and 127/255, so a weight wrong by one hundredth (2.55 in 255)
+/// misses the tolerance of 2 in at least one case.
+#[test]
+fn conformance_gpu_mask_weight_is_twice_the_value_less_one() {
+    let map = lit_plane();
+    let mut set = blend_set(Blend::Four, &[], Filtering::Nearest);
+    set.base = solid_layer([0, 0, 0, 9]);
+    set.layers[0] = Some(solid_layer([255, 0, 0, 9]));
+    set.low = texture_level(
+        2,
+        2,
+        &[
+            [160, 0, 0, 0],
+            [191, 0, 0, 0],
+            [160, 0, 0, 0],
+            [191, 0, 0, 0],
+        ],
+    );
+    set.top = solid_layer([10, 20, 250, 0]);
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        must(renderer.set_terrain_textures(&set), "the set is accepted");
+        let mesh = scene(&mut renderer, &map, false);
+        let camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "mask-weight");
+        for (at, stored) in [((12.0, 20.0), 65.0), ((52.0, 20.0), 127.0)] {
+            let (x, y) = lit_pixel(&camera, at, SIZE);
+            let want = stored_pixel([stored, 0.0, 0.0], 1.0, format);
+            assert!(
+                frame.is_terrain(x, y) && near(frame.at(x, y), want),
+                "{format:?} at {at:?}: {:?}, want {want:?}",
+                frame.at(x, y)
+            );
+        }
+    }
+}
+
 // ---- the textured models (REN-118 to REN-136) ---------------------------
 
 /// The army colour of the textured models' tests, linear.
