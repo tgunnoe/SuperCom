@@ -787,3 +787,72 @@ fn scmap_decal_texture_count_that_cannot_fit_is_refused_at_once() {
         })
     );
 }
+
+/// The words FMT-076 checks inside the decals, the decal groups, and the
+/// normal maps, as offsets of the busy map: a decal's texture count, the
+/// first decal group's member count, and the first normal map's length.
+fn inner_counts(spec: &Spec, built: &Built) -> [(&'static str, usize); 3] {
+    [
+        ("decal texture count", built.decal_texture_len_at - 4),
+        (
+            "decal group member count",
+            built.group_count_at + 4 + 4 + spec.group_name.len() + 1,
+        ),
+        ("normal map length", built.normal_count_at + 4),
+    ]
+}
+
+/// FMT-076: a decal's texture count, a decal group's member count, and a
+/// normal map's length below zero are not sizes, and are malformed as their
+/// neighbours are.
+#[test]
+fn scmap_negative_counts_inside_decals_groups_and_normal_maps_are_malformed() {
+    let spec = busy_after_the_strata();
+    let built = spec.build();
+    for (name, at) in inner_counts(&spec, &built) {
+        let mut buf = built.bytes.clone();
+        set_i32(&mut buf, at, -1);
+        let result = Map::parse(&buf);
+        assert!(
+            matches!(result, Err(Error::Malformed { .. })),
+            "{name}: got {:?}",
+            result.err()
+        );
+    }
+}
+
+/// FMT-076: a decal group's member count that outruns the bytes that remain
+/// is refused at once, reporting the position after the count plus the
+/// count times the 4 bytes of a member.
+#[test]
+fn scmap_group_member_count_that_cannot_fit_is_refused_at_once() {
+    let spec = busy_after_the_strata();
+    let built = spec.build();
+    let (_, at) = inner_counts(&spec, &built)[1];
+    let mut buf = built.bytes.clone();
+    set_i32(&mut buf, at, i32::MAX);
+    assert_eq!(
+        Map::parse(&buf),
+        Err(Error::Truncated {
+            needed: at + 4 + 8_589_934_588,
+            len: buf.len()
+        })
+    );
+}
+
+/// FMT-076: the terrain program's name is read as ISO-8859-1, one character
+/// to a byte, so a byte above 0x7F is the character of that number.
+#[test]
+fn scmap_terrain_program_name_reads_a_high_byte_as_iso_8859_1() {
+    let built = busy_after_the_strata().build();
+    let mut buf = built.bytes.clone();
+    let name = b"TTerrainTest";
+    let at = buf
+        .windows(name.len())
+        .position(|window| window == name)
+        .unwrap_or(0);
+    assert!(at > 0, "the program's name is in the map");
+    buf[at + name.len() - 1] = 0xFC;
+    let map = parsed(&buf);
+    assert_eq!(map.terrain_program, "TTerrainTes\u{fc}");
+}
