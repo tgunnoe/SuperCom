@@ -2033,6 +2033,7 @@ fn render_highest_within_equals_a_scan_of_every_cell_and_opens_few() {
     query_equals_scan(&ridge, 5.0, &integer_radii);
     query_equals_scan(&four, 3.7, &[0.0, 1.3, 7.07, 14.14, 33.3, 90.0]);
     query_equals_scan(&peak_mesh(), 31.1, &[0.0, 12.5, 60.0, 130.0, 300.0, 800.0]);
+    highest_vertex_on_an_edge();
     // A radius below 0 and a centre or radius that is not finite have no
     // answer.
     for (x, z, r) in [
@@ -2073,6 +2074,41 @@ fn render_highest_within_equals_a_scan_of_every_cell_and_opens_few() {
             opened <= OPENED_BOUND,
             "({x}, {z}) {r} opened {opened}, bound {OPENED_BOUND}"
         );
+    }
+}
+
+/// Grids whose single highest vertex, 50 over a floor of 0, stands on the
+/// south edge, on the east edge, and at the south-east corner, each with a
+/// disc that covers the whole grid and one that covers only the last block of
+/// 2 by 2 cells, which a maximum taken without the last vertices of a block
+/// would miss.
+fn highest_vertex_on_an_edge() {
+    for (column, row) in [(4_u8, 8_u8), (8, 3), (8, 8)] {
+        let mesh = ok(TerrainMesh::build(&grid_map(
+            8,
+            8,
+            80.0,
+            80.0,
+            1.0,
+            |i, j| if (i, j) == (column, row) { 50 } else { 0 },
+        )));
+        let (x, z) = (f32::from(column) * 10.0, f32::from(row) * 10.0);
+        assert_eq!(
+            mesh.highest_within(40.0, 40.0, 200.0),
+            Some(50.0),
+            "the disc over the whole grid, vertex ({column}, {row})"
+        );
+        // The last block holds the cells 6 and 7 along each axis; a disc
+        // of 9 about its middle stays inside it.
+        let last = (70.0_f32, 70.0_f32);
+        let answer = mesh.highest_within(last.0, last.1, 9.0);
+        assert_eq!(answer, scanned_highest(&mesh, last.0, last.1, 9.0));
+        assert_eq!(
+            answer,
+            (x >= 60.0 && z >= 60.0).then_some(50.0).or(Some(0.0)),
+            "the disc over the last block, vertex ({column}, {row})"
+        );
+        query_equals_scan(&mesh, 5.0, &[0.0, 5.0, 10.0, 25.0, 100.0]);
     }
 }
 
