@@ -315,6 +315,12 @@ pub enum Error {
         /// The instance's position in the list.
         instance: usize,
     },
+    /// An instance's dimming factor is not finite, or is not above 0 and at
+    /// most 1.
+    InstanceDimming {
+        /// The instance's position in the list.
+        instance: usize,
+    },
     /// An instance list's buffer would exceed the device's maximum buffer
     /// size.
     InstancesTooLarge {
@@ -431,6 +437,7 @@ impl fmt::Display for Error {
             | Self::InstanceModel { .. }
             | Self::InstanceTransform { .. }
             | Self::InstanceColor { .. }
+            | Self::InstanceDimming { .. }
             | Self::InstancesTooLarge { .. }
             | Self::BadPlacement { .. } => self.fmt_model(f),
             Self::Texture { .. } | Self::TextureBinding { .. } => self.fmt_texture(f),
@@ -511,6 +518,10 @@ impl Error {
             Self::InstanceColor { instance } => write!(
                 f,
                 "instance {instance} has a colour channel that is not finite or is outside 0 to 1"
+            ),
+            Self::InstanceDimming { instance } => write!(
+                f,
+                "instance {instance} has a dimming factor that is not finite or is not above 0 and at most 1"
             ),
             Self::InstancesTooLarge {
                 count,

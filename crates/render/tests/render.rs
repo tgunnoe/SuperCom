@@ -1238,19 +1238,20 @@ fn render_model_and_instance_fit_is_a_pure_function_of_counts_and_limits() {
     ));
     assert!(model_fits(usize::MAX, 3, u64::MAX).is_err());
     assert!(model_fits(3, usize::MAX, u64::MAX).is_err());
-    // One instance is 76 bytes: sixteen floats of transform, three of colour.
+    // One instance is 80 bytes: sixteen floats of transform, three of
+    // colour, and one of the dimming factor.
     assert!(instances_fit(0, 0).is_ok());
-    assert!(instances_fit(1, 76).is_ok());
+    assert!(instances_fit(1, 80).is_ok());
     assert!(matches!(
-        instances_fit(1, 75),
+        instances_fit(1, 79),
         Err(Error::InstancesTooLarge {
             count: 1,
-            bytes: 76,
-            limit: 75
+            bytes: 80,
+            limit: 79
         })
     ));
-    assert!(instances_fit(3, 228).is_ok());
-    assert!(instances_fit(3, 227).is_err());
+    assert!(instances_fit(3, 240).is_ok());
+    assert!(instances_fit(3, 239).is_err());
     assert!(instances_fit(usize::MAX, u64::MAX).is_err());
 }
 
@@ -1269,6 +1270,7 @@ fn placed(model: usize) -> Instance {
         transform: identity(),
         color: [0.5, 0.25, 1.0],
         style: Style::Lit,
+        dimming: 1.0,
     }
 }
 
@@ -1318,6 +1320,38 @@ fn render_instance_check_refuses_each_bad_instance() {
     let mut edge = placed(0);
     edge.color = [0.0, 1.0, 0.0];
     assert_eq!(check_instances(&[edge], 1), Ok(()), "0 and 1 are in range");
+    // The dimming factor is finite, above 0, and at most 1.
+    for bad in [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        0.0,
+        -0.0,
+        -0.4,
+        1.000_001,
+        2.0,
+    ] {
+        let mut dimmed = placed(0);
+        dimmed.dimming = bad;
+        assert_eq!(
+            check_instances(&[placed(0), dimmed], 1),
+            Err(Error::InstanceDimming { instance: 1 }),
+            "dimming factor {bad}"
+        );
+    }
+    for good in [1.0, 0.4, 0.7, f32::MIN_POSITIVE] {
+        let mut dimmed = placed(0);
+        dimmed.dimming = good;
+        assert_eq!(check_instances(&[dimmed], 1), Ok(()), "factor {good}");
+    }
+    // Within one instance the colour is checked before the dimming.
+    let mut both = placed(0);
+    both.color[0] = 2.0;
+    both.dimming = 0.0;
+    assert_eq!(
+        check_instances(&[both], 1),
+        Err(Error::InstanceColor { instance: 0 })
+    );
     let mut first = placed(0);
     first.color[0] = 2.0;
     let mut second = placed(0);

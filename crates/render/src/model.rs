@@ -51,6 +51,9 @@ pub struct Instance {
     pub color: [f32; 3],
     /// How the instance is shaded.
     pub style: Style,
+    /// The factor, above 0 and at most 1, by which the instance's colour was
+    /// dimmed, 1 for an undimmed one; a textured model is dimmed whole by it.
+    pub dimming: f32,
 }
 
 fn finite3(v: [f32; 3]) -> bool {

@@ -392,3 +392,10 @@ REN-056); this record is the source each names.
   placed facing south, whatever heading the simulation holds, in place of the
   heading alone; every other mesh and every marker is placed as before. The
   record is docs/adr/0018-textures-on-the-map.md.
+- **Changed on 2026-11-29:** REN-045 and REN-046 now say that an instance also
+  holds its dimming factor, one more 32-bit float, so an instance is 80 bytes
+  where it was 76, and that setting the list refuses a factor that is not
+  finite or not above 0 and at most 1, and REN-158 states the factor the binary
+  hands each instance; the head chose this form over a second list of
+  factors. Every other statement about an instance stands, and the record is
+  docs/adr/0018-textures-on-the-map.md.

@@ -1492,6 +1492,7 @@ fn at(model: usize, position: [f32; 3], color: [f32; 3], style: Style) -> Instan
         ],
         color,
         style,
+        dimming: 1.0,
     }
 }
 
@@ -3213,6 +3214,77 @@ fn conformance_gpu_textured_model_turns_the_normal_and_dims_only_the_army_part()
                 near(got, want),
                 "{format:?} dimmed, alpha {alpha}: {got:?}, want {want:?}"
             );
+        }
+    }
+}
+
+// REN-138
+#[test]
+fn conformance_gpu_textured_model_is_dimmed_whole_by_the_instance_factor() {
+    // A square whose normals lie along the light, so the light factor is 1,
+    // with the colour texel (200, 120, 60) and the army colour (0.9, 0.1,
+    // 0.1) dimmed by 0.4, 0.7, and 1: the instance's colour is the army's
+    // times the factor, and the factor dims the whole fragment once. Where
+    // the second alpha is 0 the pixel is the texel's linear colour times the
+    // factor; where it is 255 it is the dimmed army colour itself.
+    let facing_light = Model {
+        normals: vec![LIGHT_DIRECTION; 4],
+        ..textured_square(1.0)
+    };
+    let army = [0.9_f32, 0.1, 0.1];
+    let factors = [0.4_f32, 0.7, 1.0];
+    // Rgba8UnormSrgb and Bgra8UnormSrgb read back the stored values, Unorm
+    // the linear ones.
+    let want = |alpha: u8, srgb: bool| -> [[f64; 3]; 3] {
+        match (alpha, srgb) {
+            (0, true) => [
+                [132.0, 77.0, 37.0],
+                [170.0, 101.0, 50.0],
+                [200.0, 120.0, 60.0],
+            ],
+            (0, false) => [[59.0, 19.0, 5.0], [103.0, 34.0, 8.0], [147.0, 48.0, 12.0]],
+            (_, true) => [
+                [162.0, 56.0, 56.0],
+                [208.0, 75.0, 75.0],
+                [243.0, 89.0, 89.0],
+            ],
+            (_, false) => [[92.0, 10.0, 10.0], [161.0, 18.0, 18.0], [230.0, 26.0, 26.0]],
+        }
+    };
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let camera = ground_scene(&mut renderer);
+        must(
+            renderer.upload_models(std::slice::from_ref(&facing_light)),
+            "the set uploads",
+        );
+        let lit_at = [32.0, 8.0, 32.0];
+        for alpha in [0_u8, 255] {
+            must(
+                renderer.set_model_textures(
+                    0,
+                    &model_textures(
+                        Filtering::Nearest,
+                        &[[200, 120, 60, 255]],
+                        &[[1, 2, 3, alpha]],
+                        (1, 1),
+                    ),
+                ),
+                "the pair is accepted",
+            );
+            for (factor, expected) in factors.iter().zip(want(alpha, format.is_srgb())) {
+                let mut instance = at(0, lit_at, army.map(|c| c * factor), Style::Lit);
+                instance.dimming = *factor;
+                must(renderer.set_instances(&[instance]), "the list is stored");
+                let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-dimmed-whole");
+                let got = probe(&frame, &camera, lit_at);
+                assert!(
+                    near(got, expected),
+                    "{format:?} factor {factor}, second alpha {alpha}: {got:?}, want {expected:?}"
+                );
+            }
         }
     }
 }

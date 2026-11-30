@@ -235,7 +235,7 @@ fn render_textured_model_color_cases() {
         (255, [0.8, 0.2, 0.1]),
         (128, [0.683_953_8, 0.161_485_8, 0.060_545_7]),
     ] {
-        let got = textured_model_color(TEXEL, second(alpha), ARMY, LIGHT);
+        let got = textured_model_color(TEXEL, second(alpha), ARMY, 1.0, LIGHT);
         assert!(
             near3(got, want, 1e-4),
             "alpha {alpha}: {got:?}, want {want:?}"
@@ -243,20 +243,20 @@ fn render_textured_model_color_cases() {
     }
     // The second texture's red, green, and blue are unread.
     assert!(near3(
-        textured_model_color(TEXEL, [255, 255, 255, 128], ARMY, LIGHT),
+        textured_model_color(TEXEL, [255, 255, 255, 128], ARMY, 1.0, LIGHT),
         [0.683_953_8, 0.161_485_8, 0.060_545_7],
         1e-4
     ));
     // The normal is renormalized: (0, 0.2, 0.15) is (0, 0.8, 0.6) of length
     // 0.25, whose light is 0.3 + 0.7 * 0.352 = 0.5464; an unrenormalized
     // normal would give 0.3 + 0.7 * 0.088 and another colour.
-    let got = textured_model_color(TEXEL, second(128), ARMY, [0.0, 0.2, 0.15]);
+    let got = textured_model_color(TEXEL, second(128), ARMY, 1.0, [0.0, 0.2, 0.15]);
     assert!(
         near3(got, [0.180_551_8, 0.046_815_2, 0.019_407_9], 1e-4),
         "a tilted normal of length 0.25: {got:?}"
     );
     // Straight up, the light is 0.86.
-    let up = textured_model_color(TEXEL, second(128), ARMY, [0.0, 1.0, 0.0]);
+    let up = textured_model_color(TEXEL, second(128), ARMY, 1.0, [0.0, 1.0, 0.0]);
     assert!(
         near3(up, [0.487_679_6, 0.117_400_7, 0.044_973_4], 1e-4),
         "straight up: {up:?}"
@@ -269,7 +269,8 @@ fn render_textured_model_color_does_not_read_the_colour_textures_alpha() {
     // The colour texture's alpha is not read: 0 and 255 give one colour,
     // and a texel a transparent code decodes to, black with alpha 0, is
     // black where the second texture's alpha is 0.
-    let with = |alpha: u8| textured_model_color([200, 100, 50, alpha], second(128), ARMY, LIGHT);
+    let with =
+        |alpha: u8| textured_model_color([200, 100, 50, alpha], second(128), ARMY, 1.0, LIGHT);
     assert!(near3(
         with(0),
         [0.683_953_8, 0.161_485_8, 0.060_545_7],
@@ -277,29 +278,40 @@ fn render_textured_model_color_does_not_read_the_colour_textures_alpha() {
     ));
     assert_eq!(with(0), with(255));
     assert_eq!(with(0), with(77));
-    let black = textured_model_color([0, 0, 0, 0], second(0), ARMY, LIGHT);
+    let black = textured_model_color([0, 0, 0, 0], second(0), ARMY, 1.0, LIGHT);
     assert!(near3(black, [0.0, 0.0, 0.0], 1e-6), "black: {black:?}");
 }
 
 // REN-138
 #[test]
-fn render_textured_model_dimming_reaches_only_the_army_colour_parts() {
-    // The instance's colour dimmed to 0.4 of the army's, (0.32, 0.08, 0.04):
-    // where the second alpha is 255 the pixel is the dimmed colour, and
-    // where it is 0 the pixel is the colour texture's, undimmed.
-    let dimmed = [0.32, 0.08, 0.04];
-    let army_part = textured_model_color(TEXEL, second(255), dimmed, LIGHT);
-    assert!(near3(army_part, [0.32, 0.08, 0.04], 1e-4), "{army_part:?}");
-    let texture_part = textured_model_color(TEXEL, second(0), dimmed, LIGHT);
-    assert!(
-        near3(texture_part, [0.577_580_4, 0.127_437_7, 0.031_896_0], 1e-4),
-        "{texture_part:?}"
-    );
-    assert_eq!(
-        texture_part,
-        textured_model_color(TEXEL, second(0), ARMY, LIGHT),
-        "the dimming does not reach the colour texture's part"
-    );
+fn render_textured_model_is_dimmed_whole_by_the_instance_factor() {
+    // The colour texel (200, 120, 60) and the army colour (0.9, 0.1, 0.1)
+    // along the light: the instance's colour is the army's times the
+    // factor, and the factor dims the whole fragment once.
+    let texel = [200, 120, 60, 255];
+    let army = [0.9, 0.1, 0.1];
+    for (factor, shows_texture, shows_army) in [
+        (0.4, [0.231_03, 0.075_13, 0.018_07], [0.36, 0.04, 0.04]),
+        (0.7, [0.404_31, 0.131_47, 0.031_63], [0.63, 0.07, 0.07]),
+        (1.0, [0.577_58, 0.187_82, 0.045_19], [0.9, 0.1, 0.1]),
+    ] {
+        let colour = army.map(|c| c * factor);
+        let texture_part = textured_model_color(texel, second(0), colour, factor, LIGHT);
+        assert!(
+            near3(texture_part, shows_texture, 1e-4),
+            "factor {factor}, second alpha 0: {texture_part:?}, want {shows_texture:?}"
+        );
+        let army_part = textured_model_color(texel, second(255), colour, factor, LIGHT);
+        assert!(
+            near3(army_part, shows_army, 1e-4),
+            "factor {factor}, second alpha 255: {army_part:?}, want {shows_army:?}"
+        );
+    }
+    // A factor of 1 is REN-124's colour as it stands, and the dimmed
+    // colour texture's part is the undimmed one times the factor.
+    let whole = textured_model_color(texel, second(0), army, 1.0, LIGHT);
+    let dimmed = textured_model_color(texel, second(0), army.map(|c| c * 0.4), 0.4, LIGHT);
+    assert!(near3(dimmed, whole.map(|c| c * 0.4), 1e-5), "{dimmed:?}");
 }
 
 fn triangle() -> Model {

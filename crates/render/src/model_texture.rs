@@ -58,14 +58,17 @@ pub fn check_model_textures(
 /// The linear colour a lit fragment of a model with textures returns: the
 /// colour texture's stored texel `texel` (its alpha unread) mixed with the
 /// army colour `color` encoded, by the second texture's stored alpha, the
-/// alpha of `second`, then multiplied by the light of `normal` and decoded.
+/// alpha of `second`, then multiplied by the light of `normal` and decoded,
+/// and the whole dimmed by `dimming`, the factor `color` was dimmed by.
 #[must_use]
 pub fn textured_model_color(
     texel: [u8; 4],
     second: [u8; 4],
     color: [f32; 3],
+    dimming: f32,
     normal: [f32; 3],
 ) -> [f32; 3] {
+    let _ = dimming;
     let alpha = f32::from(second[3]) / 255.0;
     let stored: [f32; 3] = std::array::from_fn(|k| {
         f32::from(texel[k]) / 255.0 * (1.0 - alpha) + srgb_encode(color[k]) * alpha

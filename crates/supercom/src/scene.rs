@@ -174,6 +174,7 @@ pub fn instances(
             transform: placement(at, to_f32(heading), marker_size(own, camera_distance), 0.0)?,
             color: colour_of(entity, kind),
             style: Style::Flat,
+            dimming: 1.0,
         });
     }
     for projectile in state.projectiles.values() {
@@ -186,6 +187,7 @@ pub fn instances(
             transform: placement(position(pos), 0.0, PROJECTILE_SIZE, 0.0)?,
             color: PROJECTILE_COLOUR,
             style: Style::Flat,
+            dimming: 1.0,
         });
     }
     Ok(list)
@@ -230,6 +232,7 @@ pub fn scene_instances(
             transform: placement(at, to_f32(heading), unit.scale, FORWARD_YAW)?,
             color: colour_of(entity, kind),
             style: Style::Lit,
+            dimming: 1.0,
         };
     }
     Ok(list)
