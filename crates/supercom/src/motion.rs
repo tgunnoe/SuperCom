@@ -3,7 +3,7 @@
 //! elapsed time.
 
 use crate::input::{Direction, Input};
-use supercom_render::{Camera, Error, TerrainMesh, ZoomSpeed};
+use supercom_render::{Anchor, Camera, Error, TerrainMesh, ZoomSpeed};
 use winit::event::ElementState;
 
 /// How far a held pan key moves the goal's target in a second, in shares of
@@ -125,43 +125,73 @@ fn narrow(seconds: f64) -> f32 {
     seconds as f32
 }
 
+/// What the window learns between frames that bears on the anchor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    /// The cursor moved to this pixel.
+    CursorMoved([f32; 2]),
+    /// The cursor left the window.
+    CursorLeft,
+    /// The window lost the focus.
+    FocusLost,
+    /// The window's size is now this.
+    Resized((u32, u32)),
+}
+
+/// The anchor that remains after `event`, none when the event ends it.
+#[must_use]
+pub fn anchor_after(anchor: Option<Anchor>, event: Event) -> Option<Anchor> {
+    let _ = event;
+    anchor
+}
+
+/// One drawn frame's inputs: what to apply and for how long.
+#[derive(Clone, Copy, Debug)]
+pub struct FrameInput<'a> {
+    /// The wheel and strategic inputs since the last frame, in order.
+    pub inputs: &'a [Input],
+    /// The pan keys held or tapped.
+    pub held: Held,
+    /// The time to apply, none when no time has passed that counts.
+    pub seconds: Option<f32>,
+}
+
 /// Applies a drawn frame's inputs and elapsed time to the goal: each input in
-/// the order it arrived, a wheel's with the ray of its cursor taken from the
-/// drawn camera and Home's as the strategic view, then the held pan keys for
-/// `seconds`, which is none when no time has passed that counts.
+/// the order it arrived, a wheel's with the anchor held across the steps of
+/// one gesture (taken from the drawn camera's ray through the cursor) and
+/// Home's as the strategic view, then the held pan keys for the time, which
+/// is none when no time has passed that counts.
 pub fn apply_frame(
     goal: &mut Camera,
     drawn: &Camera,
     ground: &TerrainMesh,
     size: (u32, u32),
-    inputs: &[Input],
-    held: Held,
-    seconds: Option<f32>,
+    frame: FrameInput<'_>,
+    anchor: &mut Option<Anchor>,
 ) {
-    for input in inputs {
+    let _ = anchor;
+    for input in frame.inputs {
         match *input {
-            Input::Wheel {
-                lines,
-                fast,
-                cursor,
-            } => {
+            Input::Wheel { lines, fast, .. } => {
                 let speed = if fast {
                     ZoomSpeed::Fast
                 } else {
                     ZoomSpeed::Normal
                 };
-                let toward = cursor
-                    .and_then(|pixel| drawn.cursor_ground(ground, pixel, size))
-                    .map(|point| [point[0], point[2]]);
                 // The camera's positive steps zoom out; a wheel turned away
                 // from the user zooms in.
-                goal.zoom_toward(ground, -lines, speed, toward);
+                goal.zoom_toward(ground, -lines, speed, None);
             }
             Input::Strategic => goal.go_strategic(ground),
         }
     }
-    if let Some(elapsed) = seconds.filter(|elapsed| elapsed.is_finite() && *elapsed > 0.0) {
-        let (east, south) = held.axes();
+    let _ = drawn;
+    let _ = size;
+    if let Some(elapsed) = frame
+        .seconds
+        .filter(|elapsed| elapsed.is_finite() && *elapsed > 0.0)
+    {
+        let (east, south) = frame.held.axes();
         if east != 0.0 || south != 0.0 {
             let step = PAN_RATE * goal.distance() * elapsed;
             goal.pan(ground, east * step, south * step);

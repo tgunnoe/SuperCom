@@ -10,9 +10,9 @@ use common::{
     pan_to, peak_mesh, projects_inside, set_distance, sub, to_usize, unit, with_water,
 };
 use supercom_render::{
-    Camera, Error, Instance, LIGHT_DIRECTION, Model, Style, TerrainMesh, WaterPlane, ZoomSpeed,
-    check_instances, check_model, grid_vertex_count, instances_fit, model_fits, normalize_height,
-    placement, shade, shade_lit, surface_format,
+    Anchor, Camera, Error, FOV_Y_RADIANS, Instance, LIGHT_DIRECTION, Model, Style, TerrainMesh,
+    WaterPlane, ZoomSpeed, check_instances, check_model, grid_vertex_count, instances_fit,
+    model_fits, normalize_height, placement, shade, shade_lit, surface_format,
 };
 
 /// The relative tolerance the camera clauses state for inside-the-view tests.
@@ -2246,80 +2246,229 @@ fn length_of(a: [f32; 3]) -> f32 {
     length(a)
 }
 
-// REN-146
+/// The point where the goal's ray through `pixel` of `frame` meets the
+/// horizontal plane at height `y`, worked here from the camera's eye and
+/// pitch alone: the view direction plus the pixel's share of the half-width
+/// and half-height of the view at unit depth.
+fn plane_meeting(camera: &Camera, pixel: [f32; 2], frame: (f32, f32), y: f32) -> Option<[f32; 2]> {
+    let (sin, cos) = camera.pitch().sin_cos();
+    let tan_half = (FOV_Y_RADIANS / 2.0).tan();
+    let aspect = frame.0 / frame.1;
+    let across = (2.0 * pixel[0] / frame.0 - 1.0) * tan_half * aspect;
+    let up = (1.0 - 2.0 * pixel[1] / frame.1) * tan_half;
+    let direction = [across, -sin + up * cos, -cos - up * sin];
+    let eye = camera.eye();
+    let t = (y - eye[1]) / direction[1];
+    (direction[1] < 0.0 && t.is_finite())
+        .then(|| [eye[0] + t * direction[0], eye[2] + t * direction[2]])
+}
+
+/// The pixel of `frame` a point of the world projects to for `camera`.
+fn pixel_over(camera: &Camera, place: [f32; 3], frame: (f32, f32)) -> [f32; 2] {
+    let c = clip(&camera.view_projection(), place);
+    [
+        f32::midpoint(c[0] / c[3], 1.0) * frame.0,
+        f32::midpoint(1.0, -c[1] / c[3]) * frame.1,
+    ]
+}
+
+/// Whether the target stands strictly inside the region REN-013 allows at
+/// the camera's distance, so the clamp does not bind.
+fn clamp_is_free(camera: &Camera, width: f32) -> bool {
+    let (near, far) = camera.zoom_range();
+    let reach = ((far - camera.distance()) / (far - near)).clamp(0.0, 1.0);
+    let half = width / 2.0;
+    let t = camera.target();
+    [t[0], t[2]].iter().all(|c| {
+        (c - (half - half * reach)).abs() > 1e-3 && (c - (half + half * reach)).abs() > 1e-3
+    })
+}
+
+/// The anchor a drawn camera at the far end takes over `place`.
+fn anchor_over(
+    drawn: &Camera,
+    ground: &TerrainMesh,
+    place: [f32; 3],
+    frame: (u32, u32),
+    frame_f: (f32, f32),
+) -> Anchor {
+    let pixel = pixel_over(drawn, place, frame_f);
+    let met = drawn.cursor_ground(ground, pixel, frame);
+    assert!(met.is_some(), "the cursor at {pixel:?} is over the ground");
+    Anchor {
+        place: met.unwrap_or([0.0; 3]),
+        pixel,
+        frame,
+    }
+}
+
+const HELD_FRAME: (u32, u32) = (1600, 900);
+const HELD_FRAME_F: (f32, f32) = (1600.0, 900.0);
+const HELD_ASPECT: f32 = 16.0 / 9.0;
+
+/// The six cases of REN-147: three places on each of two maps, held from
+/// the far end to the near end.
+fn held_over_six_cases() {
+    let (frame, frame_f, aspect) = (HELD_FRAME, HELD_FRAME_F, HELD_ASPECT);
+    // Six cases: three places, as fractions of the side, on maps 256 and
+    // 1,024 units a side, over ground flat at 2.
+    for side in [256.0_f32, 1024.0] {
+        let ground = mesh_over(side, side, 2, 2);
+        let drawn = ok(Camera::for_mesh(&ground, aspect));
+        for (label, (fx, fz), binds) in [
+            ("north-west corner", (0.03, 0.03), false),
+            ("midway", (0.75, 0.65), false),
+            ("south edge", (0.5, 0.97), true),
+        ] {
+            let place = [fx * side, 2.0, fz * side];
+            let anchor = anchor_over(&drawn, &ground, place, frame, frame_f);
+            let mut goal = drawn;
+            let mut clamp_bound = false;
+            for step in 0..60 {
+                goal.zoom_toward(&ground, -1.0, ZoomSpeed::Normal, Some(anchor));
+                clamp_bound |= !clamp_is_free(&goal, side);
+                if clamp_is_free(&goal, side) {
+                    let met = plane_meeting(&goal, anchor.pixel, frame_f, anchor.place[1]);
+                    let met = met.unwrap_or([f32::NAN; 2]);
+                    assert!(
+                        (met[0] - anchor.place[0]).abs() <= 0.01
+                            && (met[1] - anchor.place[2]).abs() <= 0.01,
+                        "{side} {label} step {step}: meets {met:?}, place {place:?}"
+                    );
+                }
+            }
+            assert!(
+                close(goal.distance(), goal.zoom_range().0, 1e-3),
+                "{side} {label}: the near end is reached"
+            );
+            let met = plane_meeting(&goal, anchor.pixel, frame_f, anchor.place[1]);
+            let met = met.unwrap_or([f32::NAN; 2]);
+            assert!(
+                (met[0] - anchor.place[0]).abs() <= 0.01
+                    && (met[1] - anchor.place[2]).abs() <= 0.01,
+                "{side} {label} at the near end: meets {met:?}, anchor {:?}",
+                anchor.place
+            );
+            assert_eq!(
+                clamp_bound, binds,
+                "{side} {label}: the clamp binds on the way only at the south edge"
+            );
+        }
+    }
+}
+
+/// A target the extent cannot reach, and the slope's tolerance.
+fn held_where_the_extent_ends_and_on_a_slope() {
+    let (frame, frame_f, aspect) = (HELD_FRAME, HELD_FRAME_F, HELD_ASPECT);
+    // The place at the north-west corner with the cursor at the opposite
+    // corner of the screen leaves the target at the clamp's corner.
+    let ground = mesh_over(256.0, 256.0, 2, 2);
+    let mut goal = ok(Camera::for_mesh(&ground, aspect));
+    set_distance(&mut goal, &ground, 8.0);
+    let corner = Anchor {
+        place: [0.0, 2.0, 0.0],
+        pixel: [1599.0, 899.0],
+        frame,
+    };
+    goal.zoom_toward(&ground, -1.0, ZoomSpeed::Normal, Some(corner));
+    let t = goal.target();
+    assert!(
+        close(t[0], 0.0, 1e-3) && close(t[2], 0.0, 1e-3),
+        "the target is the clamp's corner, got {t:?}"
+    );
+
+    // On a plane rising 0.1 per unit east the place is held within 0.05
+    // after a step.
+    let slope = ok(TerrainMesh::build(&grid_map(
+        16,
+        16,
+        160.0,
+        160.0,
+        1.0,
+        |i, _| i16::from(i),
+    )));
+    let drawn = ok(Camera::for_mesh(&slope, aspect));
+    let mut goal = drawn;
+    set_distance(&mut goal, &slope, 40.0);
+    let anchor = {
+        let pixel = [900.0, 450.0];
+        let met = goal.cursor_ground(&slope, pixel, frame);
+        assert!(met.is_some(), "the cursor is over the slope");
+        Anchor {
+            place: met.unwrap_or([0.0; 3]),
+            pixel,
+            frame,
+        }
+    };
+    goal.zoom_toward(&slope, -2.0, ZoomSpeed::Normal, Some(anchor));
+    let met = plane_meeting(&goal, anchor.pixel, frame_f, anchor.place[1]);
+    let met = met.unwrap_or([f32::NAN; 2]);
+    assert!(
+        (met[0] - anchor.place[0]).abs() <= 0.05 && (met[1] - anchor.place[2]).abs() <= 0.05,
+        "on the slope the ray meets {met:?}, anchor {:?}",
+        anchor.place
+    );
+}
+
+// REN-147
 #[test]
-fn render_zoom_toward_the_cursor_moves_the_target_by_half_the_zoom_share() {
-    // A map 1024 units a side: the far end is 1236.1. At a distance of 50
-    // the target (100, 100) is inside the allowed region.
-    let ground = mesh_over(1024.0, 1024.0, 0, 30);
-    let mut at_50 = ok(Camera::for_mesh(&ground, 1.0));
-    set_distance(&mut at_50, &ground, 50.0);
-    pan_to(&mut at_50, &ground, 100.0, 100.0);
+fn render_zoom_toward_keeps_the_pointed_place_under_the_cursor() {
+    held_over_six_cases();
+    held_where_the_extent_ends_and_on_a_slope();
+    let (frame, frame_f, aspect) = (HELD_FRAME, HELD_FRAME_F, HELD_ASPECT);
+    // A step at the near end changes no distance and still brings a place
+    // that slipped back under the cursor.
+    let flat = mesh_over(256.0, 256.0, 2, 2);
+    let mut closest = ok(Camera::for_mesh(&flat, aspect));
+    set_distance(&mut closest, &flat, 8.0);
+    pan_to(&mut closest, &flat, 100.0, 100.0);
+    let place = Anchor {
+        place: [110.0, 2.0, 105.0],
+        pixel: [800.0, 450.0],
+        frame,
+    };
+    closest.zoom_toward(&flat, -3.0, ZoomSpeed::Fast, Some(place));
+    assert!(close(closest.distance(), 8.0, 1e-4));
+    let met = plane_meeting(&closest, place.pixel, frame_f, 2.0).unwrap_or([f32::NAN; 2]);
     assert!(
-        close(at_50.target()[0], 100.0, 1e-3),
-        "{:?}",
-        at_50.target()
+        (met[0] - 110.0).abs() <= 0.01 && (met[1] - 105.0).abs() <= 0.01,
+        "meets {met:?}"
     );
-    let (near, far) = at_50.zoom_range();
-    // Five units toward the near end, in steps of 0.02 of the range.
-    let steps = -5.0 / (0.02 * (far - near));
 
-    // From the target (100, 100) toward the point (140, 100), the distance
-    // going from 50 to 45, the share 0.5 * (5 / 50) = 0.05 of the 40 units
-    // is 2: the target's x becomes 102.
-    let mut moved = at_50;
-    moved.zoom_toward(&ground, steps, ZoomSpeed::Normal, Some([140.0, 100.0]));
-    assert!(close(moved.distance(), 45.0, 1e-3), "{}", moved.distance());
-    let t = moved.target();
-    assert!(
-        close(t[0], 102.0, 1e-3) && close(t[2], 100.0, 1e-3),
-        "target {t:?}, want x 102"
-    );
-    // A point on the other axis, in the other sense: z moves by 0.05 of -60.
-    let mut north = at_50;
-    north.zoom_toward(&ground, steps, ZoomSpeed::Normal, Some([100.0, 40.0]));
-    assert!(close(north.target()[2], 97.0, 1e-3), "{:?}", north.target());
-    assert!(close(north.target()[0], 100.0, 1e-3));
-
-    // With no cursor point the step zooms straight in.
-    let mut straight = at_50;
-    straight.zoom_toward(&ground, steps, ZoomSpeed::Normal, None);
-    assert!(close(straight.distance(), 45.0, 1e-3));
-    assert!(close(straight.target()[0], 100.0, 1e-3));
-    assert!(close(straight.target()[2], 100.0, 1e-3));
-
-    // A step toward the far end ignores the point.
+    // A step toward the far end ignores the anchor and goes straight back; a
+    // step with no anchor, or with one that is not a place, zooms straight
+    // in; a step that is not finite changes nothing.
+    let mut at_50 = ok(Camera::for_mesh(&flat, aspect));
+    set_distance(&mut at_50, &flat, 50.0);
+    pan_to(&mut at_50, &flat, 100.0, 100.0);
     let mut out = at_50;
-    out.zoom_toward(&ground, -steps, ZoomSpeed::Normal, Some([140.0, 100.0]));
+    out.zoom_toward(&flat, 2.0, ZoomSpeed::Normal, Some(place));
     let mut plain = at_50;
-    plain.zoom(&ground, -steps, ZoomSpeed::Normal);
-    assert_eq!(out, plain, "zooming out ignores the cursor");
-    assert!(out.distance() > 50.0);
-
-    // A step at the near end changes no distance and moves nothing.
-    let mut closest = ok(Camera::for_mesh(&ground, 1.0));
-    set_distance(&mut closest, &ground, near);
-    pan_to(&mut closest, &ground, 100.0, 100.0);
-    let before = closest;
-    closest.zoom_toward(&ground, -3.0, ZoomSpeed::Fast, Some([140.0, 100.0]));
-    assert_eq!(closest, before, "the near end moves nothing");
-
-    // A step that is not finite, or a point that is not, changes nothing.
-    for (steps, point) in [
-        (f32::NAN, Some([140.0, 100.0])),
-        (f32::INFINITY, Some([140.0, 100.0])),
-        (steps, Some([f32::NAN, 100.0])),
-        (steps, Some([140.0, f32::INFINITY])),
+    plain.zoom(&flat, 2.0, ZoomSpeed::Normal);
+    assert_eq!(out, plain, "zooming out ignores the anchor");
+    let mut straight = at_50;
+    straight.zoom(&flat, -2.0, ZoomSpeed::Normal);
+    let mut none = at_50;
+    none.zoom_toward(&flat, -2.0, ZoomSpeed::Normal, None);
+    assert_eq!(none, straight, "no anchor zooms straight in");
+    for bad in [
+        Anchor {
+            place: [f32::NAN, 2.0, 0.0],
+            ..place
+        },
+        Anchor {
+            pixel: [f32::INFINITY, 1.0],
+            ..place
+        },
     ] {
         let mut camera = at_50;
-        camera.zoom_toward(&ground, steps, ZoomSpeed::Normal, point);
-        if steps.is_finite() {
-            let mut straight = at_50;
-            straight.zoom_toward(&ground, steps, ZoomSpeed::Normal, None);
-            assert_eq!(camera, straight, "a point that is not finite is none");
-        } else {
-            assert_eq!(camera, at_50, "a step that is not finite changes nothing");
-        }
+        camera.zoom_toward(&flat, -2.0, ZoomSpeed::Normal, Some(bad));
+        assert_eq!(camera, straight, "an anchor that is not a place is none");
+    }
+    for steps in [f32::NAN, f32::INFINITY] {
+        let mut camera = at_50;
+        camera.zoom_toward(&flat, steps, ZoomSpeed::Normal, Some(place));
+        assert_eq!(camera, at_50, "a step that is not finite changes nothing");
     }
 }
 

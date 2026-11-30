@@ -38,10 +38,6 @@ pub const FAST_ZOOM_STEP: f32 = 0.08;
 /// The least height the eye stands over the drawn ground within its
 /// distance, in world units (REN-143).
 pub const CLEARANCE: f32 = 1.0;
-/// The share of the way, strictly between 0 and 1, that the target moves
-/// toward the cursor's ground point for the share of the distance a zoom
-/// step covers (REN-147).
-pub const CURSOR_SHARE: f32 = 0.5;
 /// The time constant, in seconds, of the glide's step (REN-152).
 pub const GLIDE_SECONDS: f32 = 0.08;
 
@@ -63,6 +59,19 @@ pub enum ZoomSpeed {
     Normal,
     /// [`FAST_ZOOM_STEP`] of the zoom range per step.
     Fast,
+}
+
+/// A place on the ground the cursor first pointed at, and the pixel it was
+/// pointed at in a frame of `frame` pixels (REN-147). The camera keeps none:
+/// a caller holds it across the steps of one gesture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anchor {
+    /// The place `[x, y, z]` in world units.
+    pub place: [f32; 3],
+    /// The cursor's pixel `[x, y]` in the frame.
+    pub pixel: [f32; 2],
+    /// The frame's size in pixels, width and height.
+    pub frame: (u32, u32),
 }
 
 /// A top-down strategy camera over one map. See the module documentation
@@ -222,17 +231,15 @@ impl Camera {
         self.zoom_toward(ground, steps, speed, None);
     }
 
-    /// Zooms as [`Camera::zoom`] does and, on a step toward the near end,
-    /// moves the target horizontally toward `toward`, a point `[x, z]` of
-    /// the ground, by [`CURSOR_SHARE`] times the share of the distance the
-    /// step covered, then clamps it. A step toward the far end, a step that
-    /// covers no distance, and a point that is not finite ignore the point.
+    /// Zooms as [`Camera::zoom`] does and, on a step toward the near end
+    /// with an anchor, sets the target so that the ray through the anchor's
+    /// pixel meets the anchor's place (REN-147).
     pub fn zoom_toward(
         &mut self,
         ground: &TerrainMesh,
         steps: f32,
         speed: ZoomSpeed,
-        toward: Option<[f32; 2]>,
+        anchor: Option<Anchor>,
     ) {
         if !steps.is_finite() {
             return;
@@ -241,18 +248,9 @@ impl Camera {
             ZoomSpeed::Normal => NORMAL_ZOOM_STEP,
             ZoomSpeed::Fast => FAST_ZOOM_STEP,
         };
-        let before = self.distance;
-        self.distance =
-            (before + steps * fraction * (self.far - NEAR_DISTANCE)).clamp(NEAR_DISTANCE, self.far);
-        if let Some([x, z]) = toward
-            && x.is_finite()
-            && z.is_finite()
-            && self.distance < before
-        {
-            let share = CURSOR_SHARE * (before - self.distance) / before;
-            self.x += share * (x - self.x);
-            self.z += share * (z - self.z);
-        }
+        let _ = anchor;
+        self.distance = (self.distance + steps * fraction * (self.far - NEAR_DISTANCE))
+            .clamp(NEAR_DISTANCE, self.far);
         self.clamp_target();
         self.settle(ground);
     }

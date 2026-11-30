@@ -56,6 +56,32 @@ fn same(a: f32, b: f32) -> bool {
     (a - b).abs() <= 1e-5 * a.abs().max(b.abs()).max(1.0)
 }
 
+/// A frame applied with a fresh anchor, for the cases that do not involve
+/// one.
+fn apply(
+    goal: &mut Camera,
+    drawn: &Camera,
+    ground: &TerrainMesh,
+    size: (u32, u32),
+    inputs: &[Input],
+    held: Held,
+    seconds: Option<f32>,
+) {
+    let mut anchor = None;
+    apply_frame(
+        goal,
+        drawn,
+        ground,
+        size,
+        FrameInput {
+            inputs,
+            held,
+            seconds,
+        },
+        &mut anchor,
+    );
+}
+
 fn wheel(lines: f32, fast: bool, cursor: Option<[f32; 2]>) -> Input {
     Input::Wheel {
         lines,
@@ -76,7 +102,7 @@ fn supercom_frame_inputs_move_the_goal_camera() {
     let range = far - near;
     let run = |input: Input| {
         let mut goal = drawn;
-        apply_frame(
+        apply(
             &mut goal,
             &drawn,
             &mesh,
@@ -102,7 +128,7 @@ fn supercom_frame_inputs_move_the_goal_camera() {
     }
     // Two wheel inputs of one frame apply in order.
     let mut goal = drawn;
-    apply_frame(
+    apply(
         &mut goal,
         &drawn,
         &mesh,
@@ -117,7 +143,7 @@ fn supercom_frame_inputs_move_the_goal_camera() {
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         let mut goal = at(&mesh, 200.0, 300.0, 300.0);
         let (goal_before, drawn_before) = (goal, drawn);
-        apply_frame(
+        apply(
             &mut goal,
             &drawn,
             &mesh,
@@ -138,7 +164,7 @@ fn supercom_frame_inputs_move_the_goal_camera() {
 
     // Home goes to the strategic view over the map's centre.
     let mut goal = at(&mesh, 100.0, 300.0, 200.0);
-    apply_frame(
+    apply(
         &mut goal,
         &drawn,
         &mesh,
@@ -152,64 +178,241 @@ fn supercom_frame_inputs_move_the_goal_camera() {
     assert!((goal.target()[2] - 512.0).abs() <= 1e-3);
 }
 
-/// A wheel step toward the near end with the cursor over the ground moves
-/// the goal's target toward the ground under the cursor, by 0.5 of the share
-/// of the distance covered, the ray taken from the drawn camera; a cursor
-/// that is not in the frame zooms straight in; a step out ignores it.
+/// One wheel line toward the near end, with the cursor at `cursor`, applied
+/// to `goal` with `anchor` held across frames.
+fn step_in(
+    drawn: &Camera,
+    mesh: &TerrainMesh,
+    goal: &mut Camera,
+    anchor: &mut Option<Anchor>,
+    cursor: Option<[f32; 2]>,
+) {
+    apply_frame(
+        goal,
+        drawn,
+        mesh,
+        SIZE,
+        FrameInput {
+            inputs: &[wheel(1.0, false, cursor)],
+            held: Held::default(),
+            seconds: None,
+        },
+        anchor,
+    );
+}
+
+/// The point where the goal's ray through `pixel` meets the horizontal plane
+/// at height `y`, worked from the eye and the pitch alone.
+fn meeting(goal: &Camera, pixel: [f32; 2], size: (f32, f32), y: f32) -> [f32; 2] {
+    let (sin, cos) = goal.pitch().sin_cos();
+    let tan_half = (supercom_render::FOV_Y_RADIANS / 2.0).tan();
+    let across = (2.0 * pixel[0] / size.0 - 1.0) * tan_half * (size.0 / size.1);
+    let up = (1.0 - 2.0 * pixel[1] / size.1) * tan_half;
+    let direction = [across, -sin + up * cos, -cos - up * sin];
+    let eye = goal.eye();
+    let t = (y - eye[1]) / direction[1];
+    [eye[0] + t * direction[0], eye[2] + t * direction[2]]
+}
+
+/// The first wheel step toward the near end with a cursor over the ground
+/// takes the anchor from the drawn camera's ray and holds the place under
+/// the cursor on the goal's own ray, across steps; a cursor that is none,
+/// outside the frame, or not finite, and a ray that meets no ground, take
+/// none and zoom straight in; a wheel toward the far end ends the anchor and
+/// goes straight back; a step count that is not finite leaves it; each other
+/// ending of REN-148 (the cursor moving more than 2 pixels, leaving, the
+/// focus lost, the size changing, Home, held pan keys moving the goal) ends
+/// it, and the next step toward the near end takes a new one.
 #[test]
 fn supercom_wheel_zooms_toward_the_ground_under_the_cursor() {
     let mesh = mesh_with(1024.0, |_, _| 3);
     let drawn = at(&mesh, 60.0, 300.0, 300.0);
     let (near, far) = drawn.zoom_range();
     let step = 0.02 * (far - near);
-    // The ground under the cursor, from the drawn camera's own ray.
-    let under = drawn.cursor_ground(&mesh, [150.0, 60.0], SIZE);
-    assert!(under.is_some(), "the cursor is over the ground");
-    let under = under.unwrap_or([0.0; 3]);
+    let size = (200.0, 200.0);
+    let cursor = [150.0, 60.0];
+    let under = drawn
+        .cursor_ground(&mesh, cursor, SIZE)
+        .unwrap_or([f32::NAN; 3]);
+    assert!(under[0].is_finite(), "the cursor is over the ground");
 
+    // The first step takes the anchor, from the drawn camera's ray, and the
+    // goal's ray through its pixel meets the place.
+    let mut goal = drawn;
+    let mut anchor = None;
+    step_in(&drawn, &mesh, &mut goal, &mut anchor, Some(cursor));
+    let held = anchor.unwrap_or(Anchor {
+        place: [f32::NAN; 3],
+        pixel: [0.0; 2],
+        frame: (0, 0),
+    });
+    assert_eq!(held.pixel, cursor);
+    assert_eq!(held.frame, SIZE);
+    assert!(
+        (0..3).all(|k| (held.place[k] - under[k]).abs() <= 1e-4),
+        "the anchor {:?} is the ground under the cursor {under:?}",
+        held.place
+    );
+    assert!((goal.distance() - (60.0 - step)).abs() <= 1e-3);
+    let met = meeting(&goal, cursor, size, held.place[1]);
+    assert!(
+        (met[0] - under[0]).abs() <= 0.01 && (met[1] - under[2]).abs() <= 0.01,
+        "meets {met:?}, anchor {under:?}"
+    );
+    // A second step holds the same anchor, though the cursor's pixel read
+    // one pixel off, and keeps the place under the cursor.
+    step_in(&drawn, &mesh, &mut goal, &mut anchor, Some([151.0, 60.5]));
+    assert_eq!(anchor, Some(held));
+    let met = meeting(&goal, cursor, size, held.place[1]);
+    assert!(
+        (met[0] - under[0]).abs() <= 0.01 && (met[1] - under[2]).abs() <= 0.01,
+        "meets {met:?}, anchor {under:?}"
+    );
+
+    straight_zoom_without_an_anchor(&drawn, &mesh, step);
+
+    // A step toward the far end ends the anchor and goes straight back.
+    let mut out = goal;
+    let mut anchor = Some(held);
+    apply_frame(
+        &mut out,
+        &drawn,
+        &mesh,
+        SIZE,
+        FrameInput {
+            inputs: &[wheel(-1.0, false, Some(cursor))],
+            held: Held::default(),
+            seconds: None,
+        },
+        &mut anchor,
+    );
+    let mut back = goal;
+    back.zoom(&mesh, 1.0, ZoomSpeed::Normal);
+    assert_eq!(out, back);
+    assert_eq!(anchor, None, "a step out ends the anchor");
+
+    // A step count that is not finite is no step and leaves the anchor.
+    let mut anchor = Some(held);
     let mut goal = drawn;
     apply_frame(
         &mut goal,
         &drawn,
         &mesh,
         SIZE,
-        &[wheel(1.0, false, Some([150.0, 60.0]))],
-        Held::default(),
-        None,
+        FrameInput {
+            inputs: &[wheel(f32::NAN, false, Some(cursor))],
+            held: Held::default(),
+            seconds: None,
+        },
+        &mut anchor,
     );
-    let covered = step / 60.0;
-    let want = (
-        300.0 + 0.5 * covered * (under[0] - 300.0),
-        300.0 + 0.5 * covered * (under[2] - 300.0),
-    );
-    let t = goal.target();
-    assert!((goal.distance() - (60.0 - step)).abs() <= 1e-3);
-    assert!(
-        (t[0] - want.0).abs() <= 2e-3 && (t[2] - want.1).abs() <= 2e-3,
-        "target {t:?}, want {want:?}"
-    );
-    assert!(
-        t[0] > 300.0 && t[2] < 300.0,
-        "toward the cursor, north-east"
-    );
+    assert_eq!(goal, drawn);
+    assert_eq!(anchor, Some(held));
 
-    // No cursor, or one outside the frame, zooms straight in.
+    endings_of_the_anchor(held, &drawn, &mesh);
+}
+
+/// The endings of the anchor that are not a wheel step: Home, held keys
+/// that move the goal, and the window's events; and a new anchor after
+/// each.
+fn endings_of_the_anchor(held: Anchor, drawn: &Camera, mesh: &TerrainMesh) {
+    // Home, and held pan keys that move the goal, end it.
+    let mut anchor = Some(held);
+    let mut goal = *drawn;
+    apply_frame(
+        &mut goal,
+        drawn,
+        mesh,
+        SIZE,
+        FrameInput {
+            inputs: &[Input::Strategic],
+            held: Held::default(),
+            seconds: None,
+        },
+        &mut anchor,
+    );
+    assert_eq!(anchor, None, "Home ends the anchor");
+    let mut anchor = Some(held);
+    let mut goal = *drawn;
+    apply_frame(
+        &mut goal,
+        drawn,
+        mesh,
+        SIZE,
+        FrameInput {
+            inputs: &[],
+            held: Held::default().after(KeyChange::Press(Direction::East)),
+            seconds: Some(0.1),
+        },
+        &mut anchor,
+    );
+    assert_eq!(anchor, None, "a pan key moving the goal ends the anchor");
+    let mut anchor = Some(held);
+    apply_frame(
+        &mut goal,
+        drawn,
+        mesh,
+        SIZE,
+        FrameInput {
+            inputs: &[],
+            held: Held::default(),
+            seconds: Some(0.1),
+        },
+        &mut anchor,
+    );
+    assert_eq!(anchor, Some(held), "no key held moves nothing");
+
+    // The window's events: the cursor within 2 pixels keeps it, farther, or
+    // leaving, or the focus lost, or another size, ends it.
+    let kept = |event| anchor_after(Some(held), event);
+    assert_eq!(kept(Event::CursorMoved([151.5, 61.5])), Some(held));
+    assert_eq!(kept(Event::CursorMoved([152.0, 60.0])), Some(held));
+    assert_eq!(kept(Event::CursorMoved([152.1, 60.0])), None);
+    assert_eq!(kept(Event::CursorMoved([150.0, 57.9])), None);
+    assert_eq!(kept(Event::CursorLeft), None);
+    assert_eq!(kept(Event::FocusLost), None);
+    assert_eq!(kept(Event::Resized((300, 200))), None);
+    assert_eq!(kept(Event::Resized(SIZE)), Some(held));
+    assert_eq!(anchor_after(None, Event::CursorLeft), None);
+
+    // After each ending the next step toward the near end takes a new
+    // anchor at that step's cursor.
+    let elsewhere = [40.0, 100.0];
+    for ended in [
+        anchor_after(Some(held), Event::CursorLeft),
+        anchor_after(Some(held), Event::FocusLost),
+        anchor_after(Some(held), Event::Resized((300, 200))),
+        anchor_after(Some(held), Event::CursorMoved([200.0, 100.0])),
+    ] {
+        let mut goal = *drawn;
+        let mut anchor = ended;
+        step_in(drawn, mesh, &mut goal, &mut anchor, Some(elsewhere));
+        assert_eq!(anchor.map(|a| a.pixel), Some(elsewhere));
+    }
+    // A wheel whose cursor reads more than 2 pixels from the anchor's pixel
+    // takes a new anchor at that step.
+    let mut goal = *drawn;
+    let mut anchor = Some(held);
+    step_in(drawn, mesh, &mut goal, &mut anchor, Some(elsewhere));
+    assert_eq!(anchor.map(|a| a.pixel), Some(elsewhere));
+}
+/// A cursor that is none, outside the frame, or not finite, and a ray over
+/// no ground, take no anchor and zoom straight in.
+fn straight_zoom_without_an_anchor(drawn: &Camera, mesh: &TerrainMesh, step: f32) {
+    // No cursor, or one outside the frame, or one that is not finite, zooms
+    // straight in and takes no anchor.
+    let mut plain = *drawn;
+    plain.zoom(mesh, 1.0, ZoomSpeed::Normal);
     for cursor in [
         None,
         Some([-5.0, 60.0]),
         Some([f32::NAN, 1.0]),
         Some([150.0, 200.5]),
     ] {
-        let mut goal = drawn;
-        apply_frame(
-            &mut goal,
-            &drawn,
-            &mesh,
-            SIZE,
-            &[wheel(1.0, false, cursor)],
-            Held::default(),
-            None,
-        );
+        let mut goal = *drawn;
+        let mut anchor = None;
+        step_in(drawn, mesh, &mut goal, &mut anchor, cursor);
+        assert_eq!(anchor, None, "{cursor:?} took an anchor");
         let t = goal.target();
         assert!(
             (t[0] - 300.0).abs() <= 1e-3 && (t[2] - 300.0).abs() <= 1e-3,
@@ -217,39 +420,26 @@ fn supercom_wheel_zooms_toward_the_ground_under_the_cursor() {
         );
         assert!((goal.distance() - (60.0 - step)).abs() <= 1e-3);
     }
-
-    // A step toward the far end ignores the cursor.
-    let mut out = drawn;
-    apply_frame(
-        &mut out,
-        &drawn,
-        &mesh,
+    // A ray that meets no ground takes none: the top pixel from the north
+    // edge looks out of the map.
+    let edge = at(mesh, 60.0, 500.0, 0.0);
+    assert!(edge.cursor_ground(mesh, [100.0, 0.0], SIZE).is_none());
+    let mut goal = edge;
+    let mut anchor = None;
+    apply(
+        &mut goal,
+        &edge,
+        mesh,
         SIZE,
-        &[wheel(-1.0, false, Some([150.0, 60.0]))],
+        &[wheel(1.0, false, Some([100.0, 0.0]))],
         Held::default(),
         None,
     );
-    let mut straight = drawn;
-    straight.zoom(&mesh, 1.0, ZoomSpeed::Normal);
-    assert_eq!(out, straight);
-
-    // The ray is the drawn camera's, not the goal's: the goal elsewhere
-    // does not change which ground the cursor is over.
-    let mut elsewhere = at(&mesh, 60.0, 700.0, 700.0);
-    apply_frame(
-        &mut elsewhere,
-        &drawn,
-        &mesh,
-        SIZE,
-        &[wheel(1.0, false, Some([150.0, 60.0]))],
-        Held::default(),
-        None,
-    );
-    assert!(
-        (elsewhere.target()[0] - (700.0 + 0.5 * covered * (under[0] - 700.0))).abs() <= 2e-3,
-        "{:?}",
-        elsewhere.target()
-    );
+    let mut straight = edge;
+    straight.zoom(mesh, -1.0, ZoomSpeed::Normal);
+    assert_eq!(goal, straight, "a ray over no ground zooms straight in");
+    step_in(drawn, mesh, &mut goal, &mut anchor, Some([100.0, 0.0]));
+    assert_eq!(anchor, None);
 }
 
 /// Which pan keys are held after a press, a release, a repeat, and a loss
@@ -339,7 +529,7 @@ fn supercom_held_pan_moves_the_goal_at_a_steady_rate() {
     let start = at(&mesh, 200.0, 500.0, 500.0);
     let run = |held: Held, seconds: Option<f32>, from: Camera| {
         let mut goal = from;
-        apply_frame(&mut goal, &drawn, &mesh, SIZE, &[], held, seconds);
+        apply(&mut goal, &drawn, &mesh, SIZE, &[], held, seconds);
         goal
     };
     let east = Held::default().after(KeyChange::Press(East));

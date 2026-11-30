@@ -9,7 +9,10 @@ use crate::frame::{FramePlan, Progress, Step, frame_plan};
 use crate::ground::{Source, load};
 use crate::input::{Input, Key, cursor_pixel, key_input, wheel_input};
 use crate::interp::Kept;
-use crate::motion::{Clock, Held, KeyChange, apply_frame, glide, key_change, set_aspects};
+use crate::motion::{
+    Clock, Event, FrameInput, Held, KeyChange, anchor_after, apply_frame, glide, key_change,
+    set_aspects,
+};
 use crate::pacing::{Pace, pace};
 use crate::prepare::Prepared;
 use crate::scene::scene_instances;
@@ -26,7 +29,7 @@ use supercom_render::wgpu::{
     CompositeAlphaMode, PresentMode, SurfaceColorSpace, SurfaceConfiguration, SurfaceTexture,
     TextureUsages, TextureView, TextureViewDescriptor,
 };
-use supercom_render::{Camera, Renderer, SurfaceRenderer, TerrainMesh, WaterPlane};
+use supercom_render::{Anchor, Camera, Renderer, SurfaceRenderer, TerrainMesh, WaterPlane};
 use supercom_scmap::Map;
 use supercom_sim::{Digest, Replay, State, commands_at};
 use winit::application::ApplicationHandler;
@@ -296,6 +299,8 @@ struct App {
     cursor: Option<[f32; 2]>,
     /// The pan keys held now and those tapped since the last drawn frame.
     held: Held,
+    /// The place the cursor first pointed at in the wheel's gesture.
+    anchor: Option<Anchor>,
     /// The wheel and strategic inputs since the last drawn frame.
     pending: Vec<Input>,
     clock: Clock,
@@ -323,6 +328,7 @@ pub fn run(
         shift: false,
         cursor: None,
         held: Held::default(),
+        anchor: None,
         pending: Vec::new(),
         clock: Clock::default(),
         epoch: Instant::now(),
@@ -366,6 +372,7 @@ pub fn run_replay(
         shift: false,
         cursor: None,
         held: Held::default(),
+        anchor: None,
         pending: Vec::new(),
         clock: Clock::default(),
         epoch: Instant::now(),
@@ -406,15 +413,19 @@ fn step_cameras(
     inputs: &[Input],
     held: Held,
     seconds: Option<f32>,
+    anchor: &mut Option<Anchor>,
 ) {
     apply_frame(
         &mut gfx.goal,
         &gfx.drawn,
         &gfx.mesh,
         size,
-        inputs,
-        held,
-        seconds,
+        FrameInput {
+            inputs,
+            held,
+            seconds,
+        },
+        anchor,
     );
     glide(&mut gfx.drawn, &gfx.goal, &gfx.mesh, seconds);
 }
@@ -545,7 +556,7 @@ impl App {
         }
         let seconds = self.clock.drawn(self.epoch.elapsed().as_secs_f64());
         let inputs = std::mem::take(&mut self.pending);
-        step_cameras(gfx, size, &inputs, self.held, seconds);
+        step_cameras(gfx, size, &inputs, self.held, seconds, &mut self.anchor);
         self.held = self.held.frame_over();
         if let Some(replaying) = self.replay.as_mut()
             && let Err(error) = replaying.advance()
@@ -633,7 +644,13 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => self.finish(event_loop, Ok(Outcome::Closed)),
-            WindowEvent::Resized(_) | WindowEvent::Occluded(false) => {
+            WindowEvent::Resized(size) => {
+                self.anchor = anchor_after(self.anchor, Event::Resized((size.width, size.height)));
+                if let Some(gfx) = &self.gfx {
+                    gfx.window.request_redraw();
+                }
+            }
+            WindowEvent::Occluded(false) => {
                 if let Some(gfx) = &self.gfx {
                     gfx.window.request_redraw();
                 }
@@ -642,11 +659,17 @@ impl ApplicationHandler for App {
                 self.shift = modifiers.state().shift_key();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = Some(cursor_pixel(position));
+                let pixel = cursor_pixel(position);
+                self.cursor = Some(pixel);
+                self.anchor = anchor_after(self.anchor, Event::CursorMoved(pixel));
             }
-            WindowEvent::CursorLeft { .. } => self.cursor = None,
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = None;
+                self.anchor = anchor_after(self.anchor, Event::CursorLeft);
+            }
             WindowEvent::Focused(false) => {
                 self.held = self.held.after(KeyChange::FocusLost);
+                self.anchor = anchor_after(self.anchor, Event::FocusLost);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 self.pending
