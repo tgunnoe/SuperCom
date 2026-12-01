@@ -6,6 +6,11 @@ use std::fmt::Debug;
 use supercom_render::{Camera, TerrainMesh};
 use supercom_scmap::{Heightmap, Map, Water};
 
+/// Tangent of half the 65 degree horizontal field of view of the lens,
+/// tan 32.5 degrees, stated in the camera clauses and worked here without
+/// the crate; the vertical tangent is this one over the aspect ratio.
+pub const TAN_HALF_LENS: f32 = 0.637_070_26;
+
 /// Tangent of half the 45 degree vertical field of view, stated in the
 /// camera clauses and computed here without the crate.
 pub fn tan_half_fov() -> f32 {
@@ -177,11 +182,23 @@ pub fn projects_inside(m: &[[f32; 4]; 4], p: [f32; 3], tol: f32) -> bool {
     c[3] > 0.0 && c[0].abs() <= c[3] * (1.0 + tol) && c[1].abs() <= c[3] * (1.0 + tol)
 }
 
-/// Moves the camera to distance `d` by fractional normal steps.
+/// Moves the camera to distance `d`, or to the end of its range, by one
+/// zoom of fractional normal steps. The distance a zoom gives never falls as
+/// its steps rise, so the steps that reach `d` are found by bisection on
+/// copies of the camera, which holds whatever law the steps follow.
 pub fn set_distance(camera: &mut Camera, ground: &TerrainMesh, d: f32) {
-    let (near, far) = camera.zoom_range();
-    let steps = (d - camera.distance()) / (0.02 * (far - near));
-    camera.zoom(ground, steps, supercom_render::ZoomSpeed::Normal);
+    let (mut low, mut high) = (-1e4_f32, 1e4_f32);
+    for _ in 0..100 {
+        let middle = f32::midpoint(low, high);
+        let mut tried = *camera;
+        tried.zoom(ground, middle, supercom_render::ZoomSpeed::Normal);
+        if tried.distance() < d {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    camera.zoom(ground, high, supercom_render::ZoomSpeed::Normal);
 }
 
 /// Pans so the target requests `(x, z)`.

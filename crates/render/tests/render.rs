@@ -10,9 +10,9 @@ use common::{
     pan_to, peak_mesh, projects_inside, set_distance, sub, to_usize, unit, with_water,
 };
 use supercom_render::{
-    Anchor, Camera, Error, FOV_Y_RADIANS, Instance, LIGHT_DIRECTION, Model, Style, TerrainMesh,
-    WaterPlane, ZoomSpeed, check_instances, check_model, grid_vertex_count, instances_fit,
-    model_fits, normalize_height, placement, shade, shade_lit, surface_format,
+    Anchor, Camera, Error, Instance, LIGHT_DIRECTION, Model, Style, TerrainMesh, WaterPlane,
+    ZoomSpeed, check_instances, check_model, grid_vertex_count, instances_fit, model_fits,
+    normalize_height, placement, shade, shade_lit, surface_format,
 };
 
 /// The relative tolerance the camera clauses state for inside-the-view tests.
@@ -396,17 +396,49 @@ fn render_target_projects_to_centre_with_clearance_over_the_ground() {
             }
         }
     }
+
+    // The lens is 65 degrees wide on every screen and at every zoom: the
+    // point east of the target by its distance times tan 32.5 degrees is at
+    // the screen's right edge, and the point up the screen by that over the
+    // aspect ratio is at its top edge.
+    for aspect in [1.0_f32, 16.0 / 9.0, 3440.0 / 1440.0, 0.5] {
+        for distance in [0.0_f32, 30.0, 1e9] {
+            let mut camera = ok(Camera::for_mesh(&ground, aspect));
+            set_distance(&mut camera, &ground, distance);
+            let d = camera.distance();
+            let (t, f) = (camera.target(), frame(&camera, aspect));
+            let m = camera.view_projection();
+            let east = clip(&m, [t[0] + d * common::TAN_HALF_LENS, t[1], t[2]]);
+            assert!(
+                close(east[0] / east[3], 1.0, 1e-4) && close(east[1] / east[3], 0.0, 1e-4),
+                "aspect {aspect}, distance {d}: the lens's right edge is at {east:?}"
+            );
+            let h = d * common::TAN_HALF_LENS / aspect;
+            let top = clip(
+                &m,
+                [t[0] + f.up[0] * h, t[1] + f.up[1] * h, t[2] + f.up[2] * h],
+            );
+            assert!(
+                close(top[1] / top[3], 1.0, 1e-4) && close(top[0] / top[3], 0.0, 1e-4),
+                "aspect {aspect}, distance {d}: the lens's top edge is at {top:?}"
+            );
+        }
+    }
 }
 
 // REN-010
 #[test]
 fn render_zoom_range_far_end_is_the_strategic_view() {
-    let tan = std::f32::consts::FRAC_PI_8.tan();
-    for aspect in [1.0_f32, 16.0 / 9.0, 0.5] {
+    let tan = common::TAN_HALF_LENS;
+    // The far end is the smaller distance at which the extent fits across
+    // the view's width and down its height: half the width over tan 32.5
+    // degrees, and half the height times the aspect over it. At 3440 by 1440
+    // the height binds on this map; at the others the width does.
+    for aspect in [1.0_f32, 16.0 / 9.0, 0.5, 3440.0 / 1440.0] {
         let camera = ok(Camera::new(512.0, 256.0, 0.0, 50.0, aspect));
         let (near, far) = camera.zoom_range();
-        assert!(close(near, 8.0, 1e-6), "near end {near}");
-        let want = (256.0 / (tan * aspect)).max(128.0 / tan);
+        assert!(close(near, 3.924_21, 1e-4), "near end {near}");
+        let want = (256.0 / tan).max(128.0 * aspect / tan);
         assert!(close(far, want, want * 1e-4), "far end {far}, want {want}");
         assert!(
             close(camera.distance(), far, far * 1e-5),
@@ -414,26 +446,92 @@ fn render_zoom_range_far_end_is_the_strategic_view() {
         );
     }
 
-    let mut camera = ok(Camera::new(512.0, 256.0, 0.0, 50.0, 1.0));
-    let ground = mesh_over(512.0, 256.0, 0, 50);
+    // A square map 256 units a side at aspect 1: the far end 200.920 and the
+    // near end 3.92421; one line multiplies the distance by 2 to the power
+    // -0.4 toward the near end and 0.4 toward the far end.
+    let ground = mesh_over(256.0, 256.0, 0, 50);
+    let fresh = || ok(Camera::new(256.0, 256.0, 0.0, 50.0, 1.0));
+    let mut camera = fresh();
     let (near, far) = camera.zoom_range();
-    let range = far - near;
+    assert!(close(far, 200.920, 1e-3), "far end {far}");
+    assert!(close(near, 3.92421, 1e-4), "near end {near}");
     camera.zoom(&ground, -1.0, ZoomSpeed::Normal);
-    assert!(close(camera.distance(), far - 0.02 * range, range * 1e-4));
-    camera.zoom(&ground, -1.0, ZoomSpeed::Fast);
-    assert!(close(camera.distance(), far - 0.10 * range, range * 1e-4));
-    camera.zoom(&ground, 0.5, ZoomSpeed::Fast);
-    assert!(close(camera.distance(), far - 0.06 * range, range * 1e-4));
-    camera.zoom(&ground, 1000.0, ZoomSpeed::Normal);
     assert!(
-        close(camera.distance(), far, far * 1e-5),
+        close(camera.distance(), 152.269, 1e-3),
+        "one line in: {}",
+        camera.distance()
+    );
+    camera.zoom(&ground, 1.0, ZoomSpeed::Normal);
+    assert!(
+        close(camera.distance(), 200.920, 1e-3),
+        "one line out: {}",
+        camera.distance()
+    );
+    // Half a line in multiplies by 2 to the power -0.2; a fast line in by
+    // four lines' worth, 2 to the power -1.6 = 0.329877.
+    let mut half = fresh();
+    half.zoom(&ground, -0.5, ZoomSpeed::Normal);
+    let want = far * 2.0_f32.powf(-0.2);
+    assert!(
+        close(half.distance(), want, want * 1e-5),
+        "half a line in: {} against {want}",
+        half.distance()
+    );
+    let mut fast = fresh();
+    fast.zoom(&ground, -1.0, ZoomSpeed::Fast);
+    assert!(
+        close(fast.distance(), far * 0.329_877, far * 1e-5),
+        "a fast line in: {}",
+        fast.distance()
+    );
+
+    // From the far end the near end is reached in 15 lines on this map, the
+    // 15th cut short.
+    let mut walker = fresh();
+    for line in 1..=14_u8 {
+        walker.zoom(&ground, -1.0, ZoomSpeed::Normal);
+        let want = far * 0.757_858_f32.powi(i32::from(line));
+        assert!(
+            close(walker.distance(), want, want * 1e-4),
+            "line {line}: {} against {want}",
+            walker.distance()
+        );
+        assert!(walker.distance() > near, "line {line} is not cut short");
+    }
+    walker.zoom(&ground, -1.0, ZoomSpeed::Normal);
+    assert!(
+        close(walker.distance(), 3.92421, 1e-4),
+        "the 15th line is cut short at the near end: {}",
+        walker.distance()
+    );
+
+    // The ends hold: a line out at the far end and a line in at the near end
+    // change nothing, and a step count past the range clamps.
+    let mut at_far = fresh();
+    at_far.zoom(&ground, 1.0, ZoomSpeed::Normal);
+    assert_eq!(at_far, fresh(), "a line out at the far end changes nothing");
+    walker.zoom(&ground, -1.0, ZoomSpeed::Normal);
+    assert!(
+        close(walker.distance(), near, 1e-6),
+        "a line in at the near end"
+    );
+    let mut out = walker;
+    out.zoom(&ground, 1000.0, ZoomSpeed::Normal);
+    assert!(
+        close(out.distance(), far, far * 1e-5),
         "clamped to the far end"
     );
-    camera.zoom(&ground, -1000.0, ZoomSpeed::Fast);
-    assert!(
-        close(camera.distance(), near, 1e-4),
-        "clamped to the near end"
-    );
+    out.zoom(&ground, -1000.0, ZoomSpeed::Fast);
+    assert!(close(out.distance(), near, 1e-4), "clamped to the near end");
+
+    // A count that is not a number, or is infinite, changes nothing.
+    let mut between = fresh();
+    between.zoom(&ground, -3.0, ZoomSpeed::Normal);
+    for steps in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut same = between;
+        same.zoom(&ground, steps, ZoomSpeed::Normal);
+        assert_eq!(same, between, "{steps} steps changed the camera");
+    }
 }
 
 // REN-011
@@ -496,27 +594,50 @@ fn render_zoom_out_from_a_corner_shows_the_whole_extent() {
 // REN-012
 #[test]
 fn render_pitch_tilts_continuously_with_north_up_east_right() {
-    let mut camera = ok(Camera::new(512.0, 512.0, 0.0, 100.0, 1.0));
-    let ground = mesh_over(512.0, 512.0, 0, 100);
+    let mut camera = ok(Camera::new(256.0, 256.0, 0.0, 100.0, 1.0));
+    let ground = mesh_over(256.0, 256.0, 0, 100);
     let (near, far) = camera.zoom_range();
     let pitch_of = |c: &Camera| (c.eye()[1] - c.target()[1]).atan2(c.eye()[2] - c.target()[2]);
     assert!(
         close(pitch_of(&camera), std::f32::consts::FRAC_PI_2, 1e-4),
         "straight down at far"
     );
+    // 40 degrees at 3.92421, 90 at 200.920, 65 at their geometric mean
+    // 28.0794, and 86.4777 one line in from the far end, at 152.269: the
+    // pitch is 40 + 50 ln(d / near) / ln(far / near) degrees.
+    let pins = [
+        (3.924_21_f32, 40.0_f32),
+        (200.920, 90.0),
+        (28.079_4, 65.0),
+        (152.269, 86.477_7),
+    ];
+    for (distance, degrees) in pins {
+        set_distance(&mut camera, &ground, distance);
+        // The accessor to 1e-4 degrees, the pitch the eye and the target
+        // stand at to 1e-3 (their elevations are single precision).
+        for (pitch, tolerance) in [(camera.pitch(), 1e-4), (pitch_of(&camera), 1e-3)] {
+            assert!(
+                close(pitch.to_degrees(), degrees, tolerance),
+                "pitch {} degrees at distance {distance}, want {degrees}",
+                pitch.to_degrees()
+            );
+        }
+    }
     camera.zoom(&ground, -1000.0, ZoomSpeed::Normal);
     assert!(
-        close(pitch_of(&camera), 35.0_f32.to_radians(), 1e-4),
-        "35 degrees at near"
+        close(pitch_of(&camera), 40.0_f32.to_radians(), 1e-4),
+        "40 degrees at near"
     );
 
+    // Over the distances in geometric steps the pitch never falls as the
+    // view zooms out, and no step jumps by more than 0.02 radians.
     let mut previous = pitch_of(&camera);
     let mut seen = 0;
     for k in 0..=100_u16 {
         set_distance(
             &mut camera,
             &ground,
-            near + (far - near) * f32::from(k) / 100.0,
+            near * (far / near).powf(f32::from(k) / 100.0),
         );
         let pitch = pitch_of(&camera);
         assert!(
@@ -538,11 +659,33 @@ fn render_pitch_tilts_continuously_with_north_up_east_right() {
     }
     assert_eq!(seen, 101);
 
-    set_distance(&mut camera, &ground, f32::midpoint(near, far));
+    // Each of the 15 lines in from the far end lowers the pitch by the same
+    // amount, 50 * 0.4 ln 2 / ln(far / near) = 3.5217 degrees, until the
+    // clamp cuts the last.
+    camera.go_strategic(&ground);
+    let mut before = camera.pitch().to_degrees();
+    let mut falls = Vec::new();
+    for _ in 0..15 {
+        camera.zoom(&ground, -1.0, ZoomSpeed::Normal);
+        let now = camera.pitch().to_degrees();
+        falls.push(before - now);
+        before = now;
+    }
+    for (k, fall) in falls.iter().take(14).enumerate() {
+        assert!(
+            close(*fall, 3.521_7, 1e-3),
+            "line {}: the pitch falls by {fall} degrees",
+            k + 1
+        );
+    }
     assert!(
-        close(camera.pitch(), 62.5_f32.to_radians(), 1e-3),
-        "pitch at the middle of the range is {}",
-        camera.pitch()
+        falls[14] > 0.0 && falls[14] < 3.5,
+        "the 15th line is cut short: {}",
+        falls[14]
+    );
+    assert!(
+        close(before, 40.0, 1e-3),
+        "the last line ends at 40 degrees"
     );
 
     for d in [near, far] {
@@ -1659,9 +1802,9 @@ fn render_terrain_height_over_a_grid_that_is_not_square() {
 /// The tolerance of the literals that the clauses state to four places.
 const LITERAL: f32 = 1e-3;
 
-/// The sine of 35 degrees times 8, the height of the eye over the target at
-/// the near end.
-const NEAR_RISE: f32 = 4.588_611_5;
+/// The sine of 40 degrees times 3.92421, the height of the eye over the
+/// target at the near end.
+const NEAR_RISE: f32 = 2.522_44;
 
 /// A square map of 16 by 16 cells over 128 by 128 world units (8 a cell),
 /// flat at `base`, with its north-west corner vertex at `peak`, and
@@ -1854,8 +1997,8 @@ fn render_highest_within_bounds_the_surface_by_the_cells_touched() {
 #[test]
 fn render_target_elevation_falls_with_the_zoom_to_the_ground() {
     // Flat at 2, one vertex at 20 in the north-west corner, far from the
-    // target. The map is 128 units a side, so the far end is 154.5 and the
-    // near end 8.
+    // target. The map is 128 units a side, so the far end is 100.46 and the
+    // near end 3.92421.
     let flat = map_with(2, 20, |_, _| None);
     let mut camera = ok(Camera::for_mesh(&flat, 1.0));
     let (near, far) = camera.zoom_range();
@@ -1871,14 +2014,14 @@ fn render_target_elevation_falls_with_the_zoom_to_the_ground() {
         "half way: {}",
         camera.target()[1]
     );
-    // The near end over the flat: the target on the ground, the eye 8 sin
-    // 35 degrees over it.
+    // The near end over the flat: the target on the ground, the eye 3.92421
+    // sin 40 degrees = 2.52244 over it.
     set_distance(&mut camera, &flat, near);
     let (t, e) = (camera.target(), camera.eye());
     assert!(close(t[1], 2.0, 1e-4), "target elevation {}", t[1]);
     assert!(
         close(e[1], 2.0 + NEAR_RISE, 1e-4),
-        "eye elevation {} against 6.5886",
+        "eye elevation {} against 4.5224",
         e[1]
     );
     // Back at the far end.
@@ -1889,7 +2032,7 @@ fn render_target_elevation_falls_with_the_zoom_to_the_ground() {
 
     // A ridge of 6 under the eye at the near end, south of a target over the
     // flat at 2: the eye is raised to a unit over it, 7, and the target
-    // with it, to 7 - 8 sin 35 = 2.4114; the eye's x and z, the distance,
+    // with it, to 7 - 2.52244 = 4.4776; the eye's x and z, the distance,
     // and the pitch are as they were.
     let ridge = map_with(2, 20, |i, j| (matches!(i, 7..=9) && j == 9).then_some(6));
     let mut over_flat = ok(Camera::for_mesh(&ridge, 1.0));
@@ -1898,9 +2041,9 @@ fn render_target_elevation_falls_with_the_zoom_to_the_ground() {
     let (t, e) = (over_flat.target(), over_flat.eye());
     assert!(close(e[1], 7.0, 1e-4), "eye elevation {}", e[1]);
     assert!(close(t[1], 7.0 - NEAR_RISE, 1e-4), "target {}", t[1]);
-    assert!(close(e[0], 64.0, 1e-4) && close(e[2], 64.0 + 8.0 * 0.819_152, 1e-3));
-    assert!(close(over_flat.distance(), 8.0, 1e-5));
-    assert!(close(over_flat.pitch(), 35.0_f32.to_radians(), 1e-5));
+    assert!(close(e[0], 64.0, 1e-4) && close(e[2], 64.0 + 3.924_21 * 0.766_044_4, 1e-3));
+    assert!(close(over_flat.distance(), 3.924_21, 1e-5));
+    assert!(close(over_flat.pitch(), 40.0_f32.to_radians(), 1e-5));
     // Panning the eye off the ridge lets the target fall back to the ground.
     pan_to(&mut over_flat, &ridge, 64.0, 24.0);
     assert!(
@@ -1910,14 +2053,15 @@ fn render_target_elevation_falls_with_the_zoom_to_the_ground() {
     );
 
     // The ground searched is the eye's disc and not the target's. The
-    // target stands at z = 60 over the flat 2 and the eye 8 cos(35 degrees)
-    // = 6.55 south of it, at z = 66.55; ground of 6 along the row of
-    // vertices at z = 80 lies inside the cells the eye's disc of radius 8
-    // reaches (to z = 74.55) and outside those the same disc about the
-    // target reaches (to z = 68), so only a search about the eye raises it:
-    // the eye to 7 and the target to 2.4114.
-    let south = map_with(2, 2, |i, j| (matches!(i, 7..=9) && j == 10).then_some(6));
-    let eye_ground = camera_at(&south, 1.0, 8.0, 64.0, 60.0);
+    // target stands at z = 60 over the flat 2 and the eye 3.92421 cos(40
+    // degrees) = 3.0063 south of it, at z = 63.0063; ground of 6 along the
+    // row of vertices at z = 72 lies inside the cells the eye's disc of
+    // radius 3.92421 reaches (to z = 66.93, so the cells from 64 to 72) and
+    // outside those the same disc about the target reaches (to z = 63.92,
+    // so the cells to 64 only), so only a search about the eye raises it:
+    // the eye to 7 and the target to 4.4776.
+    let south = map_with(2, 2, |i, j| (matches!(i, 7..=9) && j == 9).then_some(6));
+    let eye_ground = camera_at(&south, 1.0, 3.924_21, 64.0, 60.0);
     assert!(
         close(eye_ground.eye()[1], 7.0, 1e-4),
         "eye elevation {} over ground south of the target",
@@ -2218,12 +2362,18 @@ fn render_clearance_and_clip_planes_hold_over_ridge_and_pit() {
 // REN-144
 #[test]
 fn render_near_plane_is_half_cos_t_times_the_clearance() {
-    // A flat map seen at the near end: the eye's clearance is 8 sin 35 =
-    // 4.5886 < 8, and cos t = 1 / sqrt(1 + tan^2 22.5 (1 + aspect^2)) is
-    // 0.862856 at aspect 1 and 0.763865 at 16:9; near = cos t / 2 times it.
+    // cos t = 1 / sqrt(1 + tan^2 32.5 (1 + 1 / aspect^2)) is 0.742942 at
+    // aspect 1, 0.807325 at 16:9, and 0.822836 at 3440 by 1440.
+    let aspects = [
+        (1.0_f32, 0.742_942_f32),
+        (16.0 / 9.0, 0.807_325),
+        (3440.0 / 1440.0, 0.822_836),
+    ];
+    // A flat map seen at the near end: the eye's clearance is 3.92421 sin 40
+    // = 2.52244 < 3.92421; near = cos t / 2 times it.
     let flat = map_with(2, 2, |_, _| None);
-    for (aspect, cos_t) in [(1.0_f32, 0.862_856_2_f32), (16.0 / 9.0, 0.763_864_6)] {
-        let camera = camera_at(&flat, aspect, 8.0, 64.0, 64.0);
+    for (aspect, cos_t) in aspects {
+        let camera = camera_at(&flat, aspect, 3.924_21, 64.0, 64.0);
         let (near, _) = camera.clip_planes();
         let want = 0.5 * cos_t * NEAR_RISE;
         assert!(
@@ -2232,34 +2382,44 @@ fn render_near_plane_is_half_cos_t_times_the_clearance() {
         );
     }
     // The eye is raised to a clearance of exactly 1 over a ridge of 6, so
-    // the clearance in the plane's rule is 1 (less than the radius 8).
+    // the clearance in the plane's rule is 1 (less than the radius).
     let ridge = map_with(2, 2, |i, j| (matches!(i, 7..=9) && j == 9).then_some(6));
-    let camera = camera_at(&ridge, 1.0, 8.0, 64.0, 64.0);
-    let (near, _) = camera.clip_planes();
-    assert!(
-        close(near, 0.5 * 0.862_856_2 * 1.0, 1e-4),
-        "near plane {near} over the ridge"
-    );
+    for (aspect, cos_t) in aspects {
+        let camera = camera_at(&ridge, aspect, 3.924_21, 64.0, 64.0);
+        let (near, _) = camera.clip_planes();
+        assert!(
+            close(near, 0.5 * cos_t, 0.5 * cos_t * 1e-4),
+            "aspect {aspect}: near plane {near} over the ridge"
+        );
+    }
     // Far from any ground the radius is the lesser: at the far end the eye
     // is its distance over the highest vertex.
-    let far_camera = ok(Camera::for_mesh(&flat, 1.0));
-    let (near, _) = far_camera.clip_planes();
-    let want = 0.5 * 0.862_856_2 * far_camera.distance();
-    assert!(close(near, want, want * 1e-4), "far end near plane {near}");
+    for (aspect, cos_t) in aspects {
+        let far_camera = ok(Camera::for_mesh(&flat, aspect));
+        let (near, _) = far_camera.clip_planes();
+        let want = 0.5 * cos_t * far_camera.distance();
+        assert!(
+            close(near, want, want * 1e-4),
+            "aspect {aspect}: far end near plane {near}"
+        );
+    }
 
     // The clearance is capped at the radius: at a zoom between the ends
     // (distance 40 over a 128-unit map) the target stands high above the low
     // flat ground, so the eye's actual clearance far exceeds its distance,
     // with the one vertex of 300 out of the eye's disc; the near plane is
-    // half of cos(t) times the distance, 0.5 * 0.862856 * 40 = 17.2571.
+    // half of cos(t) times the distance, 0.5 cos t * 40.
     let high = map_with(2, 300, |_, _| None);
-    let between = camera_at(&high, 1.0, 40.0, 64.0, 64.0);
-    assert!(close(between.distance(), 40.0, 1e-3));
-    let (near_plane, _) = between.clip_planes();
-    assert!(
-        close(near_plane, 17.257_1, 17.257_1 * 1e-3),
-        "near plane {near_plane} against 17.2571 at distance 40"
-    );
+    for (aspect, cos_t) in aspects {
+        let between = camera_at(&high, aspect, 40.0, 64.0, 64.0);
+        assert!(close(between.distance(), 40.0, 1e-3));
+        let (near_plane, _) = between.clip_planes();
+        let want = 0.5 * cos_t * 40.0;
+        assert!(
+            close(near_plane, want, want * 1e-4),
+            "aspect {aspect}: near plane {near_plane} against {want} at distance 40"
+        );
+    }
 }
 
 // REN-146
@@ -2287,7 +2447,7 @@ fn render_cursor_ray_meets_the_drawn_surface_within_a_hundredth() {
     let f = frame(&camera, 1.0);
     for (px, py) in [(150.0_f32, 100.0_f32), (60.0, 140.0), (100.0, 30.0)] {
         let ndc = (px / 100.0 - 1.0, 1.0 - py / 100.0);
-        let t = common::tan_half_fov();
+        let t = common::TAN_HALF_LENS;
         let dir = unit([
             f.forward[0] + f.right[0] * ndc.0 * t + f.up[0] * ndc.1 * t,
             f.forward[1] + f.right[1] * ndc.0 * t + f.up[1] * ndc.1 * t,
@@ -2315,7 +2475,7 @@ fn render_cursor_ray_meets_the_drawn_surface_within_a_hundredth() {
     let mut flank = None;
     for k in 1..=19_u8 {
         let ndc_y = f32::from(k) * 0.05;
-        let t = common::tan_half_fov();
+        let t = common::TAN_HALF_LENS;
         let dir = unit([
             f.forward[0] + f.up[0] * ndc_y * t,
             f.forward[1] + f.up[1] * ndc_y * t,
@@ -2375,13 +2535,13 @@ fn render_cursor_ray_meets_the_drawn_surface_within_a_hundredth() {
 
     // A frame that is not square, three times as wide as it is tall, with
     // the camera's aspect ratio 3: the pixel (250, 50) is at 2 * 250 / 300 -
-    // 1 = 2/3 across, so its ray leans 2/3 * tan(22.5 degrees) * 3 to the
-    // right; it meets the flat ground at 2 where an independent
-    // construction puts it.
+    // 1 = 2/3 across, so its ray leans 2/3 * tan(32.5 degrees) to the
+    // right, and 1 - 2 * 50 / 100 = 0 up; it meets the flat ground at 2
+    // where an independent construction puts it.
     let wide = camera_at(&flat, 3.0, 8.0, 64.0, 64.0);
     let f = frame(&wide, 3.0);
-    let t = common::tan_half_fov();
-    let across = (2.0 * 250.0 / 300.0 - 1.0) * t * 3.0;
+    let t = common::TAN_HALF_LENS;
+    let across = (2.0 * 250.0 / 300.0 - 1.0) * t;
     let dir = unit([
         f.forward[0] + f.right[0] * across,
         f.forward[1] + f.right[1] * across,
@@ -2408,7 +2568,7 @@ fn render_cursor_ray_meets_the_drawn_surface_within_a_hundredth() {
     let mut flanks = 0;
     for k in 1..=19_u8 {
         let ndc_y = f32::from(k) * 0.05;
-        let tan = common::tan_half_fov();
+        let tan = common::TAN_HALF_LENS;
         let dir = unit([
             f.forward[0] + f.up[0] * ndc_y * tan,
             f.forward[1] + f.up[1] * ndc_y * tan,
@@ -2459,7 +2619,10 @@ fn render_cursor_ray_meets_the_drawn_surface_within_a_hundredth() {
     // a side at 0 with its first vertex at -50, the camera at the near end
     // over the south edge has its eye beyond the extent; the bottom pixel's
     // ray reaches the extent under the ground, and a pixel higher up
-    // enters over it and meets it at z = 62.6895.
+    // enters over it and meets it at z = 63.0829: the eye stands 3.92421 sin
+    // 40 = 2.52244 over the edge at z = 64 + 3.92421 cos 40 = 67.0063, the
+    // pixel's ray falls 0.545 for each 0.84795 it runs north, so it meets
+    // the ground 4.6268 along it.
     let edge = ok(TerrainMesh::build(&grid_map(
         64,
         64,
@@ -2485,8 +2648,8 @@ fn render_cursor_ray_meets_the_drawn_surface_within_a_hundredth() {
     );
     let entered_over = entered_over.unwrap_or([0.0; 3]);
     assert!(
-        length_of(sub(entered_over, [32.0, 0.0, 62.6895])) <= 0.02,
-        "met {entered_over:?}, want (32, 0, 62.6895)"
+        length_of(sub(entered_over, [32.0, 0.0, 63.0829])) <= 0.02,
+        "met {entered_over:?}, want (32, 0, 63.0829)"
     );
 }
 
@@ -2497,13 +2660,14 @@ fn length_of(a: [f32; 3]) -> f32 {
 /// The point where the goal's ray through `pixel` of `frame` meets the
 /// horizontal plane at height `y`, worked here from the camera's eye and
 /// pitch alone: the view direction plus the pixel's share of the half-width
-/// and half-height of the view at unit depth.
+/// and half-height of the view at unit depth, tan 32.5 degrees and that over
+/// the frame's aspect ratio.
 fn plane_meeting(camera: &Camera, pixel: [f32; 2], frame: (f32, f32), y: f32) -> Option<[f32; 2]> {
     let (sin, cos) = camera.pitch().sin_cos();
-    let tan_half = (FOV_Y_RADIANS / 2.0).tan();
+    let tan_half = common::TAN_HALF_LENS;
     let aspect = frame.0 / frame.1;
-    let across = (2.0 * pixel[0] / frame.0 - 1.0) * tan_half * aspect;
-    let up = (1.0 - 2.0 * pixel[1] / frame.1) * tan_half;
+    let across = (2.0 * pixel[0] / frame.0 - 1.0) * tan_half;
+    let up = (1.0 - 2.0 * pixel[1] / frame.1) * tan_half / aspect;
     let direction = [across, -sin + up * cos, -cos - up * sin];
     let eye = camera.eye();
     let t = (y - eye[1]) / direction[1];
@@ -2566,7 +2730,7 @@ fn held_over_six_cases() {
         for (label, (fx, fz), binds) in [
             ("north-west corner", (0.03, 0.03), false),
             ("midway", (0.75, 0.65), false),
-            ("south edge", (0.5, 0.97), true),
+            ("south edge", (0.5, 0.99), true),
         ] {
             let place = [fx * side, 2.0, fz * side];
             let anchor = anchor_over(&drawn, &ground, place, frame, frame_f);
@@ -2612,7 +2776,7 @@ fn held_where_the_extent_ends_and_on_a_slope() {
     // corner of the screen leaves the target at the clamp's corner.
     let ground = mesh_over(256.0, 256.0, 2, 2);
     let mut goal = ok(Camera::for_mesh(&ground, aspect));
-    set_distance(&mut goal, &ground, 8.0);
+    set_distance(&mut goal, &ground, 3.924_21);
     let corner = Anchor {
         place: [0.0, 2.0, 0.0],
         pixel: [1599.0, 899.0],
@@ -2674,12 +2838,14 @@ fn plane_passes(
     passes: usize,
     settling: bool,
 ) -> ([f32; 3], bool) {
-    let tan_half = (FOV_Y_RADIANS / 2.0).tan();
+    let tan_half = common::TAN_HALF_LENS;
     let (near, far) = start.zoom_range();
-    let distance = (start.distance() - 0.02 * (far - near)).max(near);
+    let distance = (start.distance() * 2.0_f32.powf(-0.4)).max(near);
     let nearness = (far - distance) / (far - near);
-    let pitch =
-        std::f32::consts::FRAC_PI_2 - (std::f32::consts::FRAC_PI_2 - 0.610_865_24) * nearness;
+    // 40 degrees at the near end and a quarter turn at the far end, linear
+    // in the logarithm of the distance.
+    let share = (distance / near).ln() / (far / near).ln();
+    let pitch = 0.698_131_7 + (std::f32::consts::FRAC_PI_2 - 0.698_131_7) * share;
     let (sin, cos) = pitch.sin_cos();
     let height = |z: f32| 2048.0 - 2.0 * z;
     let settle = |z: f32| height(z.clamp(0.0, 1024.0)) * nearness + 2048.0 * (1.0 - nearness);
@@ -2689,8 +2855,8 @@ fn plane_passes(
     let mut y = settle(z);
     let mut raised = false;
     for _ in 0..passes {
-        let across = (2.0 * pixel[0] / frame.0 - 1.0) * tan_half * (frame.0 / frame.1);
-        let up = (1.0 - 2.0 * pixel[1] / frame.1) * tan_half;
+        let across = (2.0 * pixel[0] / frame.0 - 1.0) * tan_half;
+        let up = (1.0 - 2.0 * pixel[1] / frame.1) * tan_half / (frame.0 / frame.1);
         let direction = [across, -sin + up * cos, -cos - up * sin];
         let along = (y + distance * sin - place[1]) / -direction[1];
         x = clamp(place[0] - along * direction[0]);
@@ -2767,7 +2933,7 @@ fn render_zoom_toward_keeps_the_pointed_place_under_the_cursor() {
     // that slipped back under the cursor.
     let flat = mesh_over(256.0, 256.0, 2, 2);
     let mut closest = ok(Camera::for_mesh(&flat, aspect));
-    set_distance(&mut closest, &flat, 8.0);
+    set_distance(&mut closest, &flat, 3.924_21);
     pan_to(&mut closest, &flat, 100.0, 100.0);
     let place = Anchor {
         place: [110.0, 2.0, 105.0],
@@ -2775,7 +2941,7 @@ fn render_zoom_toward_keeps_the_pointed_place_under_the_cursor() {
         frame,
     };
     closest.zoom_toward(&flat, -3.0, ZoomSpeed::Fast, Some(place));
-    assert!(close(closest.distance(), 8.0, 1e-4));
+    assert!(close(closest.distance(), 3.924_21, 1e-4));
     let met = plane_meeting(&closest, place.pixel, frame_f, 2.0).unwrap_or([f32::NAN; 2]);
     assert!(
         (met[0] - 110.0).abs() <= 0.01 && (met[1] - 105.0).abs() <= 0.01,

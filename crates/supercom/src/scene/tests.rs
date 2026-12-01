@@ -279,10 +279,10 @@ fn supercom_every_instance_carries_the_factor_its_colour_was_dimmed_by() {
 /// at both ends of the zoom range.
 #[test]
 fn supercom_marker_size_cases() {
-    assert!(close(marker_size(1.0, 8.0), 1.0));
-    assert!(close(marker_size(2.0, 8.0), 2.0));
-    assert!(close(marker_size(1.0, 309.02), 6.1804));
-    assert!(close(marker_size(8.0, 309.02), 8.0));
+    assert!(close(marker_size(1.0, 3.924_21), 1.0));
+    assert!(close(marker_size(2.0, 3.924_21), 2.0));
+    assert!(close(marker_size(1.0, 200.920), 4.0184));
+    assert!(close(marker_size(8.0, 200.920), 8.0));
     assert!(close(marker_size(1.0, 40.0), 1.0));
     assert!(close(marker_size(1.0, 100.0), 2.0));
 
@@ -660,11 +660,11 @@ fn supercom_mesh_or_marker_rule_cases() {
         (0.0, -1.0, false),
         (0.0, f32::NAN, false),
         (51.0, 1.0, false),
-        (309.02, 1.0, false),
+        (200.920, 1.0, false),
         (8.0, 3.0, true),
         (149.0, 3.0, true),
         (151.0, 3.0, false),
-        (309.02, 8.0, true),
+        (200.920, 8.0, true),
         (f32::NAN, 1.0, false),
         (f32::INFINITY, 1.0, false),
         (8.0, 0.0, false),
@@ -684,7 +684,7 @@ fn supercom_mesh_or_marker_rule_cases() {
     state.spawn(Army(1), "mobile1", pos(8.0, 0.0, 8.0), hundred());
     state.spawn(Army(2), "commander1", pos(32.0, 0.0, 32.0), hundred());
     state.spawn(Army(3), "static1", pos(48.0, 0.0, 16.0), hundred());
-    for distance in [8.0, 20.0, 49.0, 51.0, 120.0, 151.0, 309.02] {
+    for distance in [8.0, 20.0, 49.0, 51.0, 120.0, 151.0, 200.920] {
         let list = drawn(&state, &kinds, distance);
         assert_eq!(list.len(), 3, "one instance per unit at {distance}");
         for instance in &list {
@@ -1043,7 +1043,7 @@ fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() 
     let mut camera = Camera::for_mesh(&terrain, 1.0).expect("the camera");
     camera.zoom(&terrain, -10_000.0, ZoomSpeed::Fast);
     assert!(
-        close(camera.distance(), 8.0),
+        close(camera.distance(), 3.924_21),
         "the near end: {}",
         camera.distance()
     );
@@ -1225,11 +1225,11 @@ impl Probe {
 }
 
 /// The committed log's map at the near end over its median ground: with
-/// no ground within the eye's distance rising to the eye, the eye stands 8
-/// world units along the view from the ground under the screen's centre,
-/// where the camera of the base stood 36.4 from it (REN-145).
+/// no ground within the eye's distance rising to the eye, the eye stands
+/// 3.92421 world units along the view from the ground under the screen's
+/// centre, where the camera of the base stood 36.4 from it (REN-145).
 #[test]
-fn conformance_installed_near_end_eye_stands_8_along_the_view_from_the_ground() {
+fn conformance_installed_near_end_eye_stands_the_near_distance_along_the_view() {
     use crate::prepare::prepare_replay;
     use supercom_render::ZoomSpeed;
 
@@ -1290,13 +1290,13 @@ fn conformance_installed_near_end_eye_stands_8_along_the_view_from_the_ground() 
     let along =
         ((eye[0] - hit[0]).powi(2) + (eye[1] - hit[1]).powi(2) + (eye[2] - hit[2]).powi(2)).sqrt();
     assert!(
-        (along - 8.0).abs() <= 0.25,
-        "the eye stands {along} along the view from the ground, not 8 (target {:?})",
+        (along - 3.924_21).abs() <= 0.25,
+        "the eye stands {along} along the view from the ground, not 3.92421 (target {:?})",
         camera.target()
     );
     assert!(
-        (eye[1] - camera.target()[1] - 4.588_611).abs() <= 1e-3,
-        "the eye is 8 sin 35 over the target"
+        (eye[1] - camera.target()[1] - 2.522_44).abs() <= 1e-3,
+        "the eye is 3.92421 sin 40 over the target"
     );
 }
 
