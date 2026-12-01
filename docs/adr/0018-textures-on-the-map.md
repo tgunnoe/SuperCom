@@ -544,10 +544,11 @@ docs/adr/0016-first-light-renderer.md gives.
   against the record. REN-068 and REN-087 change in the literal ends of their
   tests only, as do REN-142, REN-144, REN-145, REN-146, REN-147 (the south-edge
   place moves from 0.97 to 0.99 of the side, where the clamp still binds under
-  the new lens), and REN-090 (its counts). REN-016 and REN-017 stand; with the
+  the new lens), and REN-090 (its counts). REN-016 and REN-017 stand. With the
   horizontal field held, the extent's width alone bounds the far end from
-  below, so no aspect ratio empties the range and REN-016's refusal for that
-  reason has no case.
+  below, so an extent wider than 5 world units is never refused for its aspect
+  ratio; a narrower one is still refused when its height times the aspect
+  ratio is also 5 or less, and REN-016's test keeps such a case.
 - **What the lens moves that passed before, and is judged again.** The pan's
   speed across the screen (it is 1.0 times the distance a second, and the view
   is 1.27 times the distance wide), the size of the markers on the screen

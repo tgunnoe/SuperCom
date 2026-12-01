@@ -443,8 +443,10 @@ the head had not seen it when ratifying.
   on every screen where it was 45 degrees high. The clauses are REN-009,
   REN-010, and REN-012, and REN-068 and REN-087 in the literal ends of their
   tests, with the new clause REN-161 tested against a record of the logged
-  numbers. REN-016 and REN-017 stand as written, though with the horizontal
-  field held no aspect ratio empties the range, so the aspect ratio that
-  REN-016 refuses for that reason no longer exists. The record of the change is
+  numbers. REN-016 and REN-017 stand as written.
+  With the horizontal field held, an extent wider than 5 world units is never
+  refused for its aspect ratio, because its width alone puts the far end past
+  the near end; a narrower one is still refused when its height times the
+  aspect ratio is also 5 or less. The record of the change is
   docs/adr/0018-textures-on-the-map.md, in its section The camera as the
   original was observed.
