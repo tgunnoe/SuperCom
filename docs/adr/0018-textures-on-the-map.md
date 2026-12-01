@@ -541,10 +541,12 @@ docs/adr/0016-first-light-renderer.md gives.
 - **The clauses.** REN-009 (the lens), REN-010 (the step, the near end, the
   far end's tangents), and REN-012 (the pitch) change in their rules, and
   REN-161, in the observed class, states the numbers measured and is tested
-  against the record. REN-068 and REN-087 change in the literal ends of their
-  tests only, as do REN-142, REN-144, REN-145, REN-146, REN-147 (the south-edge
-  place moves from 0.97 to 0.99 of the side, where the clamp still binds under
-  the new lens), and REN-090 (its counts). REN-016 and REN-017 stand. With the
+  against the record. REN-144 (the corner angle's formula), REN-145 (the near end's
+  distance and pitch), and REN-146 (the ray's two tangents) change in their
+  rules with the lens. REN-068 and REN-087 change in the literal ends of their
+  tests only, as do REN-142 (its elevations), REN-147 (the south-edge place
+  moves from 0.97 to 0.99 of the side, where the clamp still binds under the
+  new lens), and REN-090 (its counts). REN-016 and REN-017 stand. With the
   horizontal field held, the extent's width alone bounds the far end from
   below, so an extent wider than 5 world units is never refused for its aspect
   ratio; a narrower one is still refused when its height times the aspect
