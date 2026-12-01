@@ -1041,11 +1041,11 @@ fn render_aspect_change_recomputes_range_and_reclamps() {
         north[1] / north[3]
     );
 
-    // The extent's width alone bounds the far end from below, whatever the
-    // aspect ratio, so no aspect ratio makes the strategic view no farther
-    // than the near end: a screen 100 times as wide as high over a map 512
-    // by 6 is accepted, and its far end is the height's, 3 * 100 / tan 32.5
-    // degrees = 470.9 against 401.8 at aspect 1.
+    // An extent wider than 5 world units (2 * 3.92421 * tan 32.5 degrees) is
+    // never refused for its aspect ratio, because its width alone puts the
+    // far end past the near end: a screen 100 times as wide as high over a
+    // map 512 by 6 is accepted, and its far end is the height's, 3 * 100 /
+    // tan 32.5 degrees = 470.9 against 401.8 at aspect 1.
     let mut tall = ok(Camera::new(512.0, 6.0, 0.0, 0.0, 1.0));
     let tall_ground = mesh_over(512.0, 6.0, 0, 0);
     assert!(tall.set_aspect(&tall_ground, 100.0).is_ok());
@@ -1054,6 +1054,21 @@ fn render_aspect_change_recomputes_range_and_reclamps() {
         "far end {}",
         tall.zoom_range().1
     );
+
+    // A narrower extent is still refused: a map 4 wide and 512 high has the
+    // height's far end, 256 / tan 32.5 degrees = 401.84, at aspect 1, but at
+    // aspect 0.005 the larger of 2 / tan 32.5 = 3.1394 and 256 * 0.005 / tan
+    // 32.5 = 2.0092, no farther than the near end 3.92421, so the aspect
+    // ratio is refused and the camera is as it was.
+    let sliver = mesh_over(4.0, 512.0, 0, 0);
+    let mut thin = ok(Camera::new(4.0, 512.0, 0.0, 0.0, 1.0));
+    assert!(close(thin.zoom_range().1, 256.0 / tan, 401.84 * 1e-4));
+    let kept = thin;
+    assert!(matches!(
+        thin.set_aspect(&sliver, 0.005),
+        Err(Error::ExtentTooSmall { .. })
+    ));
+    assert_eq!(thin, kept, "a refused aspect ratio changes nothing");
 
     // A map 256 wide and 512 high on a screen of aspect 1 has its far end
     // set by its height; at aspect 0.5 the far end falls and the reach with
