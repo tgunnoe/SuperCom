@@ -405,22 +405,27 @@ fn render_target_projects_to_centre_with_clearance_over_the_ground() {
         for distance in [0.0_f32, 30.0, 1e9] {
             let mut camera = ok(Camera::for_mesh(&ground, aspect));
             set_distance(&mut camera, &ground, distance);
-            let d = camera.distance();
-            let (t, f) = (camera.target(), frame(&camera, aspect));
-            let m = camera.view_projection();
-            let east = clip(&m, [t[0] + d * common::TAN_HALF_LENS, t[1], t[2]]);
+            let reach = camera.distance() * common::TAN_HALF_LENS;
+            let (target, seen) = (camera.target(), frame(&camera, aspect));
+            let matrix = camera.view_projection();
+            let east = clip(&matrix, [target[0] + reach, target[1], target[2]]);
             assert!(
                 close(east[0] / east[3], 1.0, 1e-4) && close(east[1] / east[3], 0.0, 1e-4),
-                "aspect {aspect}, distance {d}: the lens's right edge is at {east:?}"
+                "aspect {aspect}, distance {distance}: the right edge is at {east:?}"
             );
-            let h = d * common::TAN_HALF_LENS / aspect;
+            let lift = reach / aspect;
+            let up = seen.up;
             let top = clip(
-                &m,
-                [t[0] + f.up[0] * h, t[1] + f.up[1] * h, t[2] + f.up[2] * h],
+                &matrix,
+                [
+                    target[0] + up[0] * lift,
+                    target[1] + up[1] * lift,
+                    target[2] + up[2] * lift,
+                ],
             );
             assert!(
                 close(top[1] / top[3], 1.0, 1e-4) && close(top[0] / top[3], 0.0, 1e-4),
-                "aspect {aspect}, distance {d}: the lens's top edge is at {top:?}"
+                "aspect {aspect}, distance {distance}: the top edge is at {top:?}"
             );
         }
     }
@@ -3157,10 +3162,11 @@ fn render_camera_agrees_with_the_original_at_its_near_end_and_step() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tools/spec_eval/sim/observed/REN-161.toml");
     let record = ok(read_record(&path));
-    let list = |key: &str| -> &Vec<f64> {
-        record
+    let list = |key: &str| -> Vec<f64> {
+        ok(record
             .get(key)
-            .unwrap_or_else(|| panic!("the record has no number line {key}"))
+            .cloned()
+            .ok_or(format!("the record has no number line {key}")))
     };
     let one = |key: &str| list(key)[0];
     let relative = |a: f64, b: f64| ((a - b) / b).abs();
