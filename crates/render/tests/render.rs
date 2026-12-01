@@ -979,6 +979,10 @@ fn render_height_normalization_and_shading() {
 
 // REN-016
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one test pins the range, the re-clamp, and the refusal on every extent its clause names"
+)]
 fn render_aspect_change_recomputes_range_and_reclamps() {
     let tan = common::TAN_HALF_LENS;
     let mut camera = ok(Camera::new(512.0, 256.0, 0.0, 50.0, 1.0));
