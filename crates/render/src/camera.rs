@@ -1,5 +1,7 @@
 //! The camera: a top-down strategy view that pans over the map and zooms
-//! between a tilted close view and a straight-down strategic one.
+//! between a tilted close view and a straight-down strategic one. Its lens
+//! is 65 degrees wide on every screen; its zoom's step, near end, and
+//! pitch at the near end are the original's, measured (REN-161).
 //!
 //! The target's elevation falls with the zoom, from the map's highest
 //! elevation at the far end to the drawn ground under it at the near end,
@@ -22,18 +24,22 @@ fn to_f32(n: u32) -> f32 {
     n as f32
 }
 
-/// Vertical field of view in radians (45 degrees).
-pub const FOV_Y_RADIANS: f32 = std::f32::consts::FRAC_PI_4;
+/// The view's horizontal field in radians (65 degrees), held on every
+/// screen and at every zoom (REN-009); the vertical tangent is the
+/// horizontal one over the aspect ratio.
+pub const LENS_WIDTH_RADIANS: f32 = 1.134_464_1;
 /// Near end of the zoom range: the closest eye-to-target distance, in world
-/// units.
-pub const NEAR_DISTANCE: f32 = 8.0;
-/// Pitch at the near end of the zoom range in radians (35 degrees); the
+/// units, where the view is 5 world units wide at the target:
+/// 5 / (2 tan 32.5 degrees) (REN-010).
+pub const NEAR_DISTANCE: f32 = 3.924_214;
+/// Pitch at the near end of the zoom range in radians (40 degrees); the
 /// pitch is the angle of the view direction below the horizontal.
-pub const NEAR_PITCH_RADIANS: f32 = 0.610_865_24;
-/// Fraction of the zoom range one normal-speed step moves the distance.
-pub const NORMAL_ZOOM_STEP: f32 = 0.02;
-/// Fraction of the zoom range one fast-speed step moves the distance.
-pub const FAST_ZOOM_STEP: f32 = 0.08;
+pub const NEAR_PITCH_RADIANS: f32 = 0.698_131_7;
+/// The octaves one wheel line moves the distance: a line multiplies it by
+/// 2 to this power, toward the near end by its negative (REN-010).
+pub const OCTAVES_PER_LINE: f32 = 0.4;
+/// The lines one fast step counts for.
+pub const FAST_LINES: f32 = 4.0;
 
 /// The least height the eye stands over the drawn ground within its
 /// distance, in world units (REN-143).
@@ -58,9 +64,9 @@ const FAR_CLIP_MARGIN: f32 = 1.1;
 /// How fast a zoom step moves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ZoomSpeed {
-    /// [`NORMAL_ZOOM_STEP`] of the zoom range per step.
+    /// One line per step.
     Normal,
-    /// [`FAST_ZOOM_STEP`] of the zoom range per step.
+    /// [`FAST_LINES`] lines per step.
     Fast,
 }
 
@@ -98,15 +104,21 @@ pub struct Camera {
     clearance: f32,
 }
 
+/// The tangent of half the horizontal field, across the screen at unit
+/// depth.
+fn half_tangent() -> f32 {
+    (LENS_WIDTH_RADIANS / 2.0).tan()
+}
+
 /// The distance at which an extent fits the view looking straight down with
 /// the target at its centre.
 fn strategic_distance(width: f32, height: f32, aspect: f32) -> Result<f32, Error> {
-    let tan_half = (FOV_Y_RADIANS / 2.0).tan();
-    let (across, down) = (width / 2.0 / tan_half, height / 2.0 / tan_half);
+    let tan_half = half_tangent();
+    let (across, down) = (width / 2.0 / tan_half, height / 2.0 * aspect / tan_half);
     if !(across.is_finite() && down.is_finite()) {
         return Err(Error::BadExtent { width, height });
     }
-    let far = (across / aspect).max(down);
+    let far = across.max(down);
     if !far.is_finite() {
         return Err(Error::BadAspect { aspect });
     }
@@ -225,11 +237,12 @@ impl Camera {
         Self::new(mesh.width, mesh.height, mesh.lowest, mesh.highest, aspect)
     }
 
-    /// Zooms by `steps` steps of `speed`, each moving the distance by a
-    /// fixed fraction of the zoom range; a positive number zooms toward the
-    /// strategic end, a fractional one by that fraction of a step. The
-    /// distance clamps to the range and the target re-clamps to the region
-    /// the new distance allows. A step count that is not finite is ignored.
+    /// Zooms by `steps` steps of `speed`, each multiplying the distance by
+    /// 2 to the power [`OCTAVES_PER_LINE`] times the step's lines; a
+    /// positive number zooms toward the strategic end, a fractional one by
+    /// that fraction of a step. The distance clamps to the range and the
+    /// target re-clamps to the region the new distance allows. A step count
+    /// that is not finite is ignored.
     pub fn zoom(&mut self, ground: &TerrainMesh, steps: f32, speed: ZoomSpeed) {
         self.zoom_toward(ground, steps, speed, None);
     }
@@ -247,11 +260,11 @@ impl Camera {
         if !steps.is_finite() {
             return;
         }
-        let fraction = match speed {
-            ZoomSpeed::Normal => NORMAL_ZOOM_STEP,
-            ZoomSpeed::Fast => FAST_ZOOM_STEP,
+        let lines = match speed {
+            ZoomSpeed::Normal => 1.0,
+            ZoomSpeed::Fast => FAST_LINES,
         };
-        self.distance = (self.distance + steps * fraction * (self.far - NEAR_DISTANCE))
+        self.distance = (self.distance * (steps * lines * OCTAVES_PER_LINE).exp2())
             .clamp(NEAR_DISTANCE, self.far);
         self.clamp_target();
         self.settle(ground);
@@ -297,9 +310,9 @@ impl Camera {
             return false;
         }
         let (sin, cos) = self.pitch().sin_cos();
-        let tan_half = (FOV_Y_RADIANS / 2.0).tan();
-        let across = (2.0 * px / width - 1.0) * tan_half * self.aspect;
-        let up = (1.0 - 2.0 * py / height) * tan_half;
+        let tan_half = half_tangent();
+        let across = (2.0 * px / width - 1.0) * tan_half;
+        let up = (1.0 - 2.0 * py / height) * tan_half / self.aspect;
         let direction = [across, -sin + up * cos, -cos - up * sin];
         // The eye stands over the plane by this much; the ray covers it in
         // `reach` times the direction's fall.
@@ -405,10 +418,10 @@ impl Camera {
             return None;
         }
         let (sin, cos) = self.pitch().sin_cos();
-        let tan_half = (FOV_Y_RADIANS / 2.0).tan();
+        let tan_half = half_tangent();
         let (across, up) = (
-            (2.0 * px / width - 1.0) * tan_half * self.aspect,
-            (1.0 - 2.0 * py / height) * tan_half,
+            (2.0 * px / width - 1.0) * tan_half,
+            (1.0 - 2.0 * py / height) * tan_half / self.aspect,
         );
         // The view direction is north and down by the pitch, the screen's
         // up is its tilt, and right is +x.
@@ -494,10 +507,12 @@ impl Camera {
 
     /// The pitch in radians, the angle of the view direction below the
     /// horizontal: a quarter turn at the far end, [`NEAR_PITCH_RADIANS`] at
-    /// the near end, linear in the distance between.
+    /// the near end, linear in the logarithm of the distance between.
     #[must_use]
     pub fn pitch(&self) -> f32 {
-        FRAC_PI_2 - (FRAC_PI_2 - NEAR_PITCH_RADIANS) * self.nearness()
+        let share = ((self.distance / NEAR_DISTANCE).ln() / (self.far / NEAR_DISTANCE).ln())
+            .clamp(0.0, 1.0);
+        NEAR_PITCH_RADIANS + (FRAC_PI_2 - NEAR_PITCH_RADIANS) * share
     }
 
     /// The clip planes `(near, far)` as distances along the view direction,
@@ -506,13 +521,13 @@ impl Camera {
     #[must_use]
     pub fn clip_planes(&self) -> (f32, f32) {
         let (sin, cos) = self.pitch().sin_cos();
-        let tan_half = (FOV_Y_RADIANS / 2.0).tan();
+        let tan_half = half_tangent();
         // No ground within the eye's distance is nearer to the eye than the
         // clearance, and a vertex in the view has a depth of at least its
         // distance times the cosine of the angle from the axis to a corner
         // ray.
         let cos_corner =
-            1.0 / (1.0 + tan_half * tan_half * (1.0 + self.aspect * self.aspect)).sqrt();
+            1.0 / (1.0 + tan_half * tan_half * (1.0 + 1.0 / (self.aspect * self.aspect))).sqrt();
         let nearest = self.clearance * cos_corner;
         let diagonal = self.width.hypot(self.height);
         let farthest = (diagonal + self.distance * cos)
@@ -531,7 +546,7 @@ impl Camera {
         let (near, far) = self.clip_planes();
         let (sin, cos) = self.pitch().sin_cos();
         let eye = self.eye();
-        let tan_half = (FOV_Y_RADIANS / 2.0).tan();
+        let tan_half = half_tangent();
 
         // The camera's basis: right is +x, forward looks north and down by
         // the pitch, and up completes a right-handed frame.
@@ -548,8 +563,8 @@ impl Camera {
         ];
         let depth_scale = far / (near - far);
         let projection = [
-            [1.0 / (tan_half * self.aspect), 0.0, 0.0, 0.0],
-            [0.0, 1.0 / tan_half, 0.0, 0.0],
+            [1.0 / tan_half, 0.0, 0.0, 0.0],
+            [0.0, self.aspect / tan_half, 0.0, 0.0],
             [0.0, 0.0, depth_scale, -1.0],
             [0.0, 0.0, near * depth_scale, 0.0],
         ];

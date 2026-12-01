@@ -6,11 +6,10 @@ use std::fmt::Debug;
 use supercom_render::{Camera, TerrainMesh};
 use supercom_scmap::{Heightmap, Map, Water};
 
-/// Tangent of half the 45 degree vertical field of view, stated in the
-/// camera clauses and computed here without the crate.
-pub fn tan_half_fov() -> f32 {
-    std::f32::consts::FRAC_PI_8.tan()
-}
+/// Tangent of half the 65 degree horizontal field of view of the lens,
+/// tan 32.5 degrees, stated in the camera clauses and worked here without
+/// the crate; the vertical tangent is this one over the aspect ratio.
+pub const TAN_HALF_LENS: f32 = 0.637_070_26;
 
 /// Whether `a` and `b` differ by at most `tol`.
 pub fn close(a: f32, b: f32, tol: f32) -> bool {
@@ -162,10 +161,10 @@ impl Frame {
     pub fn depth_inside(&self, p: [f32; 3], tol: f32) -> Option<f32> {
         let d = sub(p, self.eye);
         let depth = dot(d, self.forward);
-        let tv = tan_half_fov();
+        let tan = TAN_HALF_LENS;
         let inside = depth > 0.0
-            && dot(d, self.right).abs() <= depth * tv * self.aspect * (1.0 + tol)
-            && dot(d, self.up).abs() <= depth * tv * (1.0 + tol);
+            && dot(d, self.right).abs() <= depth * tan * (1.0 + tol)
+            && dot(d, self.up).abs() <= depth * tan / self.aspect * (1.0 + tol);
         inside.then_some(depth)
     }
 }
@@ -177,11 +176,23 @@ pub fn projects_inside(m: &[[f32; 4]; 4], p: [f32; 3], tol: f32) -> bool {
     c[3] > 0.0 && c[0].abs() <= c[3] * (1.0 + tol) && c[1].abs() <= c[3] * (1.0 + tol)
 }
 
-/// Moves the camera to distance `d` by fractional normal steps.
+/// Moves the camera to distance `d`, or to the end of its range, by one
+/// zoom of fractional normal steps. The distance a zoom gives never falls as
+/// its steps rise, so the steps that reach `d` are found by bisection on
+/// copies of the camera, which holds whatever law the steps follow.
 pub fn set_distance(camera: &mut Camera, ground: &TerrainMesh, d: f32) {
-    let (near, far) = camera.zoom_range();
-    let steps = (d - camera.distance()) / (0.02 * (far - near));
-    camera.zoom(ground, steps, supercom_render::ZoomSpeed::Normal);
+    let (mut low, mut high) = (-1e4_f32, 1e4_f32);
+    for _ in 0..100 {
+        let middle = f32::midpoint(low, high);
+        let mut tried = *camera;
+        tried.zoom(ground, middle, supercom_render::ZoomSpeed::Normal);
+        if tried.distance() < d {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    camera.zoom(ground, high, supercom_render::ZoomSpeed::Normal);
 }
 
 /// Pans so the target requests `(x, z)`.

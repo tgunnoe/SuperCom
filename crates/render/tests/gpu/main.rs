@@ -674,16 +674,15 @@ fn conformance_gpu_water_hides_only_terrain_below_its_surface() {
 /// Higher to the east, with a high shelf along the north edge (rows 0 and
 /// 1): elevation sample times 0.005, so that the shelf, 2 world units, stands
 /// below the eye at the near end, which keeps a world unit over the ground
-/// near it and is 8 sin(35 degrees) above the ground under its target. The
-/// rise to the east is steep and sits
-/// in the middle columns, so at the near end, where the frame spans a few
-/// world units, the ground still differs from west to east.
+/// near it and is 3.92421 sin(40 degrees) above the ground under its target.
+/// The rise to the east is steep and sits between columns 4 and 5, so that
+/// at the near end, where the frame spans 5 world units about a target in the
+/// middle of the rise, the ground still differs from west to east.
 fn shelf_map() -> Map {
     map_of(8, 64.0, 0.005, |i, j| match (j, i) {
         (0 | 1, _) => 400,
-        (_, 0..=3) => 0,
-        (_, 4) => 120,
-        _ => 240,
+        (_, 0..=4) => 0,
+        _ => 400,
     })
 }
 
@@ -697,16 +696,16 @@ fn conformance_gpu_north_is_up_and_east_is_right_at_both_zoom_ends() {
     let far = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
     let mut near_end = far;
     near_end.zoom(&mesh, -1000.0, ZoomSpeed::Normal);
-    // The near end is 8 world units: at the old 40 this fixture would pass
-    // too, so the end is asserted before any pixel is read.
+    // The near end is 3.92421 world units: at a farther end this fixture
+    // would pass too, so the end is asserted before any pixel is read.
     assert!(
-        (near_end.distance() - 8.0).abs() <= 1e-5,
-        "the near end is 8 world units, not {}",
+        (near_end.distance() - 3.924_21).abs() <= 1e-5,
+        "the near end is 3.92421 world units, not {}",
         near_end.distance()
     );
     // Ten units north puts the centre row on the rise and the top of the
     // frame on the shelf's foot.
-    near_end.pan(&mesh, 0.0, -10.0);
+    near_end.pan(&mesh, 4.0, -10.0);
     for (name, camera) in [("far", far), ("near", near_end)] {
         let frame = draw_frame(&mut renderer, &camera, size, &format!("orientation-{name}"));
         let column = frame.column_span(80);
@@ -736,8 +735,9 @@ fn conformance_gpu_north_is_up_and_east_is_right_at_both_zoom_ends() {
 
 /// At the near end over flat ground the frame holds ground from its top row
 /// to its bottom row. The map ends 64 world units north of the target, and
-/// the camera that stands 8 world units from the ground sees about 20 units
-/// north, so the whole top row is ground.
+/// the camera that stands 3.92421 world units from the target, 2.52 over the
+/// ground, sees about 19 units north at the top of its frame, so the whole
+/// top row is ground.
 #[test]
 fn conformance_gpu_near_end_over_ground_draws_ground_from_top_row_to_bottom() {
     let map = map_of(8, 128.0, 1.0, |i, j| if (i, j) == (0, 0) { 20 } else { 2 });
@@ -749,8 +749,8 @@ fn conformance_gpu_near_end_over_ground_draws_ground_from_top_row_to_bottom() {
         let mut camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
         camera.zoom(&mesh, -1000.0, ZoomSpeed::Normal);
         assert!(
-            (camera.distance() - 8.0).abs() <= 1e-5,
-            "the near end is 8 world units, not {}",
+            (camera.distance() - 3.924_21).abs() <= 1e-5,
+            "the near end is 3.92421 world units, not {}",
             camera.distance()
         );
         let frame = draw_frame(&mut renderer, &camera, (96, 96), "near-ground");

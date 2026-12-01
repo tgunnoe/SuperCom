@@ -1,0 +1,119 @@
+# The original's camera as it logged itself, for REN-161 (docs/specs/render.md): its wheel step,
+# its zoom at the closest, its pitch there, and its lens there. Observed and reported by the
+# observer below on 2026-11-30; no game data is copied, only the numbers this project's own
+# console lines logged. REN-161's test compares this project's camera with the numbers below.
+[provenance]
+build     = "not stated by the observer"
+date      = "2026-11-30"
+observer  = "Taylor Gunnoe"
+platform  = "not stated by the observer"
+procedure = "the observer started the original with a log file and typed into its console three lines written by this project, which log the world camera's saved settings and the place under the mouse five times a second; they were UI_Lua function C() LOG(repr(GetCamera(\"WorldCamera\"):SaveSettings())) end, UI_Lua function M() LOG(repr(GetMouseWorldPos())) end, and UI_Lua ForkThread(function() while 1 do C() M() WaitSeconds(.2) end end); in the second run the observer zoomed all the way in and back out one wheel click at a time on a square map 256 units a side, the source of the rested values; in the third run the observer held the mouse in each corner of the screen at three zooms, the source of the lens fit"
+screen    = "3440 by 1440 pixels, as the observer states it: yes, the game ran at 3440x1440"
+
+[observations]
+dialog_words = "Now, before the close as recommended. the FA scroll is 19 clicks on the scroll wheel to zoom all the way in; supercom is 40 almost. and FA zooms in on that map to have the commanders torso to his feet in view, so closer than supercom as well"
+look_words   = "the camera tilts too much while zooming. in Forged Alliance it is just a slight tilt, if at all, but look like its almost top down all the way. maybe the last 10% of zoom tilts 10%. and the zoom in needs to be faster; i can zoom all the way in from all the way out in FA with 3 rolls of the scroll wheel. the zoom to cursor seems to be correct, though."
+
+# The numbers: each rest is a value held for four or more samples; each list of 20 starts at the
+# rest the run began from and holds the rests after each of 19 clicks, the last ratio of each list
+# being the short one, cut by the end of the range. The zoom is the original's own number, the
+# width of the view at the point looked at; the pitch is in radians.
+[numbers]
+eye_distance_at_near = 3.9164
+far_pitch_degrees = 89.9
+far_zoom = 872.8999
+fitted_screen_ratio = 2.390
+lens_height_degrees_at_near = 29.87
+lens_width_degrees_at_near = 65.05
+near_pitch_degrees = 40.0
+near_zoom = 5.0
+rested_pitch_radians_in = [
+  1.569051027298,
+  1.5222760438919,
+  1.4755010604858,
+  1.4287263154984,
+  1.3819513320923,
+  1.3351763486862,
+  1.2884013652802,
+  1.2416265010834,
+  1.1948516368866,
+  1.1480766534805,
+  1.1013016700745,
+  1.0545266866684,
+  1.0077518224716,
+  0.9609768986702,
+  0.91420203447342,
+  0.86742705106735,
+  0.82065212726593,
+  0.77387720346451,
+  0.72710227966309,
+  0.69813168048859,
+]
+rested_pitch_radians_out = [
+  0.69813168048859,
+  0.74490666389465,
+  0.79168152809143,
+  0.8384565114975,
+  0.88523149490356,
+  0.93200635910034,
+  0.97878128290176,
+  1.0255562067032,
+  1.0723310709,
+  1.119106054306,
+  1.1658810377121,
+  1.2126560211182,
+  1.2594310045242,
+  1.3062059879303,
+  1.3529808521271,
+  1.3997557163239,
+  1.4465305805206,
+  1.4933055639267,
+  1.5400804281235,
+  1.569051027298,
+]
+rested_zoom_in = [
+  872.89990234375,
+  661.53460693359,
+  501.34927368164,
+  379.95178222656,
+  287.9494934082,
+  218.22497558594,
+  165.3836517334,
+  125.33735656738,
+  94.987945556641,
+  71.987396240234,
+  54.556243896484,
+  41.345897674561,
+  31.334339141846,
+  23.74698638916,
+  17.996849060059,
+  13.63906288147,
+  10.336476325989,
+  7.8335847854614,
+  5.93674659729,
+  5,
+]
+rested_zoom_out = [
+  5,
+  6.5975399017334,
+  8.7055063247681,
+  11.486987113953,
+  15.157169342041,
+  20.000005722046,
+  26.390159606934,
+  34.822025299072,
+  45.947940826416,
+  60.62865447998,
+  80.000045776367,
+  105.56070709229,
+  139.28814697266,
+  183.79182434082,
+  242.5147857666,
+  320.00018310547,
+  422.24267578125,
+  557.15277099609,
+  735.16729736328,
+  872.89990234375,
+]
+step_in = 0.75786
+step_out = 1.31951

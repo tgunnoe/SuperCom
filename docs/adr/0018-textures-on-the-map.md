@@ -332,9 +332,10 @@ and its ground.
   through the cursor's pixel finds the drawn surface as REN-146 states. The
   first reading moved the goal's target a share of the way toward that point at
   each step and left the pointed place out of view over a whole zoom; the
-  section After the second look records the rule that replaced it. A step out,
-  a cursor that is not in the window, and a ray that meets no ground take the
-  straight zoom.
+  section After the second look records the rule that replaced it, and the
+  section The camera as the original was observed the zoom's step and pitch it
+  now runs at. A step out, a cursor that is not in the window, and a ray that
+  meets no ground take the straight zoom.
 - **The glide and the held keys (REN-036, REN-149, REN-150, REN-151, REN-152, REN-153, REN-154).** Input moves a
   goal camera and the camera that is drawn approaches it each drawn frame by
   one fraction, 1 - exp(-t / 0.08 seconds), of the remaining distance and
@@ -485,6 +486,79 @@ look judges), and that the cursor's share is 0.5.
   original, a unit under construction reading as unfinished, and the cap of
   0.25 seconds are this project's choices, and the head's short look at them
   is their evaluator.
+
+### The camera as the original was observed
+
+The head's third look, on 2026-11-30, put `supercom view` and `supercom replay`
+beside the original and found three things against it: the tilt, the speed of
+the wheel's zoom, and how close the zoom goes. The head then ran the original
+with its own console logging its camera, and the numbers below are what that
+log held. The head's words and the numbers are in
+tools/spec_eval/sim/observed/REN-161.toml. This section replaces the camera
+section's statements of the near distance of 8, the near pitch of 35 degrees,
+and the eye's height of 8 sin(35 degrees) over the target at the closest zoom,
+and its 45-degree lens and the step of 0.02 of the range that
+docs/adr/0016-first-light-renderer.md gives.
+
+- **What the head said and chose.** At the look: "the camera tilts too much
+  while zooming. in Forged Alliance it is just a slight tilt, if at all, but
+  look like its almost top down all the way. maybe the last 10% of zoom tilts
+  10%. and the zoom in needs to be faster; i can zoom all the way in from all
+  the way out in FA with 3 rolls of the scroll wheel. the zoom to cursor seems
+  to be correct, though." Asked when to fix the tilt and the step, the head
+  answered "Now, before the close as recommended. the FA scroll is 19 clicks on
+  the scroll wheel to zoom all the way in; supercom is 40 almost. and FA zooms
+  in on that map to have the commanders torso to his feet in view, so closer
+  than supercom as well". The head admitted REN-009, REN-068, and REN-087 to
+  change with the camera, by dialog; REN-010 and REN-012 were the clauses the
+  two complaints named.
+- **What was logged, and how.** The head started the original with a log file
+  and typed into its console three lines that log the world camera's saved
+  settings and the place under the mouse five times a second. In the second
+  run the head zoomed all the way in and back out one wheel click at a time on
+  a square map 256 units a side, which gave the rested values of the zoom and
+  the pitch after each click, 19 each way. In the third run the head held the
+  mouse in each corner of the screen at three zooms, which gave the lens. The
+  screen was 3440 by 1440 pixels, as the head states, and the fit gave a ratio
+  of 2.390 beside it.
+- **The numbers and what each rests on.** Measured: one click multiplies the
+  original's zoom by 2 to the power -0.4 in (0.75786) and 0.4 out (1.31951),
+  as every full click of the two runs does within a relative 1e-5; the zoom's
+  number, the width of the view at the point looked at, is 5 world units at
+  the closest, which is 3.92421 from the target here (the fit of the eye's
+  distance there is 3.9164); the pitch there is 40 degrees; the lens there is
+  65.05 degrees wide and 29.87 high on that screen. The pitch is linear in the
+  logarithm of the zoom in the original. This project's choice, judged by the
+  head at the fourth look: the horizontal angle of 65 degrees held on screens
+  of other shapes (the vertical field being the horizontal tangent over the
+  aspect ratio) and at every zoom; the far end as the strategic view of
+  REN-010 with the pitch straight down there, where the original's far end
+  lies farther out and its pitch is 89.9 degrees; and the fast speed of four
+  lines' worth.
+- **What was not measured.** The original's lens on a screen of another
+  shape, its lens at its far end (it narrows a little toward it), its fast
+  zoom, its pan, and its glide. None of them is built.
+- **The clauses.** REN-009 (the lens), REN-010 (the step, the near end, the
+  far end's tangents), and REN-012 (the pitch) change in their rules, and
+  REN-161, in the observed class, states the numbers measured and is tested
+  against the record. REN-144 (the corner angle's formula), REN-145 (the near end's
+  distance and pitch), and REN-146 (the ray's two tangents) change in their
+  rules with the lens. REN-068 and REN-087 change in the literal ends of their
+  tests only, as do REN-142 (its elevations), REN-147 (the south-edge place
+  moves from 0.97 to 0.99 of the side, where the clamp still binds under the
+  new lens), and REN-090 (its counts). REN-016 and REN-017 stand. With the
+  horizontal field held, the extent's width alone bounds the far end from
+  below, so an extent wider than 5 world units is never refused for its aspect
+  ratio; a narrower one is still refused when its height times the aspect
+  ratio is also 5 or less, and REN-016's test keeps such a case.
+- **What the lens moves that passed before, and is judged again.** The pan's
+  speed across the screen (it is 1.0 times the distance a second, and the view
+  is 1.27 times the distance wide), the size of the markers on the screen
+  (0.02 of the distance), and the number of wheel lines for the whole zoom on
+  a map 256 units a side: 17.3 on the head's screen, which is 18 clicks with
+  the last cut short, and 16.3 on a screen 16 by 9, against the original's
+  18.6 and its 19 clicks, because this project's far end shows the map filling
+  the screen's height.
 
 ## Consequences
 
