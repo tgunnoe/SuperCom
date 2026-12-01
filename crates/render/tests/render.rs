@@ -2944,3 +2944,118 @@ fn render_glide_step_is_a_shared_fraction_of_the_remaining_difference() {
         direct.target()[1]
     );
 }
+
+/// The record's entries of the form `key = number` and `key = [numbers]`,
+/// as lists; an array may run over several lines, as the formatter lays out
+/// a long one, and lines of any other form (comments, tables, strings) are
+/// skipped.
+fn read_record(
+    path: &std::path::Path,
+) -> Result<std::collections::HashMap<String, Vec<f64>>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut numbers = std::collections::HashMap::new();
+    let mut lines = text.lines().enumerate();
+    while let Some((index, line)) = lines.next() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let (key, mut value) = (key.trim(), value.trim().to_string());
+        if key.starts_with('#') || value.starts_with('"') || value == "true" || value == "false" {
+            continue;
+        }
+        while value.starts_with('[') && !value.ends_with(']') {
+            let (_, more) = lines
+                .next()
+                .ok_or_else(|| format!("line {}: {key}: the array is not closed", index + 1))?;
+            value.push_str(more.trim());
+        }
+        let inner = value
+            .strip_prefix('[')
+            .and_then(|v| v.strip_suffix(']'))
+            .unwrap_or(&value);
+        let parsed: Result<Vec<f64>, _> = inner
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::parse)
+            .collect();
+        let list = parsed.map_err(|e| format!("line {}: {key}: {e}", index + 1))?;
+        numbers.insert(key.to_string(), list);
+    }
+    Ok(numbers)
+}
+
+// REN-161
+#[test]
+fn render_camera_agrees_with_the_original_at_its_near_end_and_step() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/spec_eval/sim/observed/REN-161.toml");
+    let record = ok(read_record(&path));
+    let list = |key: &str| -> &Vec<f64> {
+        record
+            .get(key)
+            .unwrap_or_else(|| panic!("the record has no number line {key}"))
+    };
+    let one = |key: &str| list(key)[0];
+    let relative = |a: f64, b: f64| ((a - b) / b).abs();
+
+    // The record's screen: 3440 by 1440 pixels, on a square map 256 units
+    // a side.
+    let aspect = 3440.0_f32 / 1440.0;
+    let ground = mesh_over(256.0, 256.0, 0, 50);
+    let mut camera = ok(Camera::new(256.0, 256.0, 0.0, 50.0, aspect));
+    let (near, far) = camera.zoom_range();
+
+    // This project's step in each direction, from inside the range.
+    camera.zoom(&ground, -1.0, ZoomSpeed::Normal);
+    let step_in = f64::from(camera.distance() / far);
+    let middle = camera.distance();
+    camera.zoom(&ground, 1.0, ZoomSpeed::Normal);
+    let step_out = f64::from(camera.distance() / middle);
+    assert!(
+        relative(step_in, one("step_in")) < 1e-5,
+        "step toward the near end {step_in} against {}",
+        one("step_in")
+    );
+    assert!(
+        relative(step_out, one("step_out")) < 1e-5,
+        "step toward the far end {step_out} against {}",
+        one("step_out")
+    );
+    for (key, ours) in [("rested_zoom_in", step_in), ("rested_zoom_out", step_out)] {
+        let rests = list(key);
+        assert_eq!(rests.len(), 20, "{key} holds a rest and 19 more");
+        for (k, pair) in rests.windows(2).take(18).enumerate() {
+            assert!(
+                relative(ours, pair[1] / pair[0]) < 1e-5,
+                "{key}: click {} ratio {} against ours {ours}",
+                k + 1,
+                pair[1] / pair[0]
+            );
+        }
+    }
+
+    // The near end, and the view there.
+    camera.zoom(&ground, -1000.0, ZoomSpeed::Normal);
+    let m = camera.view_projection();
+    let tan_half = f64::from(1.0 / m[0][0]);
+    let width = 2.0 * f64::from(camera.distance()) * tan_half;
+    assert!(
+        (width - one("near_zoom")).abs() < 1e-4,
+        "the view's width at the target at the near end is {width}"
+    );
+    let pitch = f64::from(camera.pitch()).to_degrees();
+    assert!(
+        (pitch - one("near_pitch_degrees")).abs() < 1e-3,
+        "the pitch at the near end is {pitch} degrees"
+    );
+    let lens = 2.0 * tan_half.atan().to_degrees();
+    assert!(
+        (lens - one("lens_width_degrees_at_near")).abs() < 0.1,
+        "the horizontal lens is {lens} degrees"
+    );
+    assert!(
+        (f64::from(near) - one("eye_distance_at_near")).abs() < 0.01,
+        "the near end is {near}"
+    );
+}
