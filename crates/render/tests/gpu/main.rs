@@ -11,9 +11,11 @@ use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::{env, fs, sync::mpsc};
 use supercom_render::{
-    AMBIENT, CLEAR_COLOR, Camera, Error, GpuGate, Instance, LIGHT_DIRECTION, Model, RAMP, Renderer,
-    Style, TerrainMesh, WATER_COLOR, WaterPlane, ZoomSpeed, gpu_gate, grid_fits,
+    AMBIENT, Blend, CLEAR_COLOR, Camera, Error, Filtering, GpuGate, Instance, LIGHT_DIRECTION,
+    Layer, Model, ModelTextures, RAMP, Renderer, Style, TerrainMesh, TerrainTextures, TextureFault,
+    TextureItem, TextureLevel, WATER_COLOR, WaterPlane, ZoomSpeed, gpu_gate, grid_fits,
     model_shader_source, normalize_height, placement, shade, shader_source,
+    textured_model_shader_source, textured_shader_source,
 };
 use supercom_scmap::{Heightmap, Map, Water};
 use wgpu::{
@@ -344,6 +346,9 @@ fn map_of(cells: u32, extent: f32, scale: f32, sample: impl Fn(u32, u32) -> i16)
         },
         strata: Vec::new(),
         water: None,
+        terrain_program: String::new(),
+        low_mask: Vec::new(),
+        high_mask: Vec::new(),
     }
 }
 
@@ -667,15 +672,17 @@ fn conformance_gpu_water_hides_only_terrain_below_its_surface() {
 // ---- REN-023 -----------------------------------------------------------
 
 /// Higher to the east, with a high shelf along the north edge (rows 0 and
-/// 1): elevation sample times 0.125. The rise to the east is steep and sits
-/// in the middle columns, so at the near end, where the frame spans a few
-/// world units, the ground still differs from west to east.
+/// 1): elevation sample times 0.005, so that the shelf, 2 world units, stands
+/// below the eye at the near end, which keeps a world unit over the ground
+/// near it and is 3.92421 sin(40 degrees) above the ground under its target.
+/// The rise to the east is steep and sits between columns 4 and 5, so that
+/// at the near end, where the frame spans 5 world units about a target in the
+/// middle of the rise, the ground still differs from west to east.
 fn shelf_map() -> Map {
-    map_of(8, 64.0, 0.125, |i, j| match (j, i) {
+    map_of(8, 64.0, 0.005, |i, j| match (j, i) {
         (0 | 1, _) => 400,
-        (_, 0..=3) => 0,
-        (_, 4) => 120,
-        _ => 240,
+        (_, 0..=4) => 0,
+        _ => 400,
     })
 }
 
@@ -688,17 +695,17 @@ fn conformance_gpu_north_is_up_and_east_is_right_at_both_zoom_ends() {
     let size = (160, 160);
     let far = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
     let mut near_end = far;
-    near_end.zoom(-1000.0, ZoomSpeed::Normal);
-    // The near end is 8 world units: at the old 40 this fixture would pass
-    // too, so the end is asserted before any pixel is read.
+    near_end.zoom(&mesh, -1000.0, ZoomSpeed::Normal);
+    // The near end is 3.92421 world units: at a farther end this fixture
+    // would pass too, so the end is asserted before any pixel is read.
     assert!(
-        (near_end.distance() - 8.0).abs() <= 1e-5,
-        "the near end is 8 world units, not {}",
+        (near_end.distance() - 3.924_21).abs() <= 1e-5,
+        "the near end is 3.92421 world units, not {}",
         near_end.distance()
     );
     // Ten units north puts the centre row on the rise and the top of the
     // frame on the shelf's foot.
-    near_end.pan(0.0, -10.0);
+    near_end.pan(&mesh, 4.0, -10.0);
     for (name, camera) in [("far", far), ("near", near_end)] {
         let frame = draw_frame(&mut renderer, &camera, size, &format!("orientation-{name}"));
         let column = frame.column_span(80);
@@ -721,6 +728,51 @@ fn conformance_gpu_north_is_up_and_east_is_right_at_both_zoom_ends() {
             luminance(east) > luminance(west) + 40,
             "{name}: the higher ground is at the right: west reads {west:?}, east reads {east:?}"
         );
+    }
+}
+
+// ---- REN-142, REN-143, REN-144 ----------------------------------------
+
+/// At the near end over flat ground the frame holds ground from its top row
+/// to its bottom row. The map ends 64 world units north of the target, and
+/// the camera that stands 3.92421 world units from the target, 2.52 over the
+/// ground, sees about 19 units north at the top of its frame, so the whole
+/// top row is ground.
+#[test]
+fn conformance_gpu_near_end_over_ground_draws_ground_from_top_row_to_bottom() {
+    let map = map_of(8, 128.0, 1.0, |i, j| if (i, j) == (0, 0) { 20 } else { 2 });
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let mesh = scene(&mut renderer, &map, false);
+        let mut camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
+        camera.zoom(&mesh, -1000.0, ZoomSpeed::Normal);
+        assert!(
+            (camera.distance() - 3.924_21).abs() <= 1e-5,
+            "the near end is 3.92421 world units, not {}",
+            camera.distance()
+        );
+        let frame = draw_frame(&mut renderer, &camera, (96, 96), "near-ground");
+        for (x, y) in [
+            (0, 0),
+            (48, 0),
+            (95, 0),
+            (10, 5),
+            (85, 5),
+            (0, 50),
+            (95, 50),
+            (48, 48),
+            (0, 95),
+            (48, 95),
+            (95, 95),
+        ] {
+            assert!(
+                frame.is_terrain(x, y),
+                "{format:?}: pixel ({x}, {y}) reads {:?}, not ground",
+                frame.at(x, y)
+            );
+        }
     }
 }
 
@@ -1408,6 +1460,7 @@ fn ground() -> Map {
 /// seen from above, so it faces up.
 fn square(half: f32) -> Model {
     Model {
+        coordinates: Vec::new(),
         positions: vec![
             [-half, 0.0, -half],
             [-half, 0.0, half],
@@ -1439,6 +1492,7 @@ fn at(model: usize, position: [f32; 3], color: [f32; 3], style: Style) -> Instan
         ],
         color,
         style,
+        dimming: 1.0,
     }
 }
 
@@ -1501,6 +1555,7 @@ fn conformance_gpu_model_upload_replaces_the_set_and_a_refusal_changes_nothing()
     let mut nan = square(3.0);
     nan.positions[2][0] = f32::NAN;
     let empty = Model {
+        coordinates: Vec::new(),
         positions: Vec::new(),
         normals: Vec::new(),
         indices: Vec::new(),
@@ -1805,7 +1860,7 @@ fn conformance_gpu_an_empty_instance_list_leaves_the_picture_unchanged() {
     let mesh = scene(&mut renderer, &east_ramp(), true);
     let strategic = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
     let mut close_up = strategic;
-    close_up.zoom(-1000.0, ZoomSpeed::Normal);
+    close_up.zoom(&mesh, -1000.0, ZoomSpeed::Normal);
     for (name, camera, size) in [
         ("strategic", strategic, (160, 120)),
         ("close", close_up, (96, 96)),
@@ -1819,7 +1874,7 @@ fn conformance_gpu_an_empty_instance_list_leaves_the_picture_unchanged() {
             "{name}: a model set with an empty list changes no pixel"
         );
         must(
-            renderer.set_instances(&[at(0, [32.0, 32.0, 32.0], MAGENTA, Style::Flat)]),
+            renderer.set_instances(&[at(0, [32.0, 16.0, 32.0], MAGENTA, Style::Flat)]),
             "the list is stored",
         );
         let with_list = draw_frame(&mut renderer, &camera, size, &label("list"));
@@ -1841,6 +1896,7 @@ fn conformance_gpu_an_empty_instance_list_leaves_the_picture_unchanged() {
 /// the origin and counter-clockwise seen from the side the normal points to.
 fn tilted() -> Model {
     Model {
+        coordinates: Vec::new(),
         positions: vec![
             [-12.8, 9.6, -16.0],
             [12.8, -9.6, -16.0],
@@ -1893,6 +1949,7 @@ fn conformance_gpu_lit_pixels_match_the_lit_shading_function() {
 /// its tip 10 units out along +x.
 fn arrow() -> Model {
     Model {
+        coordinates: Vec::new(),
         positions: vec![[0.0, 0.0, -2.0], [0.0, 0.0, 2.0], [10.0, 0.0, 0.0]],
         normals: vec![[0.0, 1.0, 0.0]; 3],
         indices: vec![0, 1, 2],
@@ -2019,5 +2076,1661 @@ fn render_model_shader_source_is_a_second_module_assembled_from_the_constants() 
             source.lines().any(|line| line == declaration),
             "the source declares {declaration:?} on a line of its own"
         );
+    }
+}
+
+// ---- the textured terrain (REN-092 to REN-108) -------------------------
+
+fn texture_level(width: u32, height: u32, texels: &[[u8; 4]]) -> TextureLevel {
+    assert_eq!(
+        texels.len(),
+        to_usize(width * height),
+        "a literal texture holds width times height texels"
+    );
+    TextureLevel {
+        width,
+        height,
+        rgba: texels.iter().flatten().copied().collect(),
+    }
+}
+
+fn layer_of(width: u32, height: u32, texels: &[[u8; 4]], scale: f32) -> Layer {
+    Layer {
+        levels: vec![texture_level(width, height, texels)],
+        scale,
+    }
+}
+
+fn solid_layer(rgba: [u8; 4]) -> Layer {
+    layer_of(1, 1, &[rgba], 4.0)
+}
+
+/// A plane whose normal is the light direction (-0.36, 0.8, -0.48): the
+/// surface y = 0.45 x + 0.6 z, so the lit factor is 1 everywhere.
+fn lit_plane() -> Map {
+    map_of(8, 64.0, 0.1, |i, j| {
+        i16::try_from(36 * i + 48 * j).unwrap_or(0)
+    })
+}
+
+fn lit_surface(x: f64, z: f64) -> f64 {
+    0.45 * x + 0.6 * z
+}
+
+/// The 0 to 255 value a stored value `stored` lit at `factor` reads back as
+/// on a target of `format`: the stored value itself on an sRGB target (the
+/// transfer function's decoding and the target's encoding cancel), and its
+/// decoding on a Unorm target.
+fn stored_pixel(stored: [f64; 3], factor: f64, format: TextureFormat) -> [f64; 3] {
+    stored.map(|v| {
+        let lit = v * factor;
+        if format.is_srgb() {
+            lit
+        } else {
+            let s = lit / 255.0;
+            let linear = if s <= 0.040_45 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            };
+            linear * 255.0
+        }
+    })
+}
+
+const FORMATS: [TextureFormat; 3] = [
+    TextureFormat::Rgba8UnormSrgb,
+    TextureFormat::Bgra8UnormSrgb,
+    TextureFormat::Rgba8Unorm,
+];
+
+const BASE_COLOR: [u8; 4] = [200, 40, 40, 9];
+const LAYER_COLORS: [[u8; 4]; 8] = [
+    [40, 200, 40, 9],
+    [40, 40, 200, 9],
+    [200, 200, 40, 9],
+    [40, 200, 200, 9],
+    [200, 40, 200, 9],
+    [120, 120, 120, 9],
+    [240, 160, 80, 9],
+    [80, 160, 240, 9],
+];
+
+/// The first mask, row by row from the north edge, each texel's red, green,
+/// blue, and alpha.
+const LOW_MASK: [[u8; 4]; 16] = [
+    [127, 0, 0, 0],
+    [128, 0, 0, 0],
+    [191, 0, 0, 0],
+    [255, 0, 0, 0],
+    [255, 255, 0, 0],
+    [255, 255, 255, 0],
+    [255, 255, 255, 255],
+    [191, 128, 0, 0],
+    [0, 255, 0, 0],
+    [0, 0, 255, 0],
+    [0, 0, 0, 255],
+    [255, 191, 128, 127],
+    [128, 128, 128, 128],
+    [127, 127, 127, 127],
+    [0, 191, 255, 0],
+    [255, 0, 255, 0],
+];
+
+const HIGH_MASK: [[u8; 4]; 16] = [
+    [255, 0, 0, 0],
+    [0, 255, 0, 0],
+    [0, 0, 255, 0],
+    [0, 0, 0, 255],
+    [191, 191, 191, 191],
+    [128, 0, 255, 0],
+    [0, 0, 0, 0],
+    [255, 255, 255, 255],
+    [127, 255, 0, 191],
+    [255, 128, 255, 0],
+    [0, 255, 128, 255],
+    [191, 0, 0, 255],
+    [255, 255, 255, 255],
+    [0, 191, 0, 128],
+    [128, 255, 191, 0],
+    [0, 0, 0, 0],
+];
+
+/// Slot 9: one repeat across the map, its colour (10, 20, 250), its alpha
+/// 0, 255, 100, 0 down the columns.
+fn top_layer() -> Layer {
+    let texels: Vec<[u8; 4]> = (0..16)
+        .map(|k| [10, 20, 250, [0, 255, 100, 0][k % 4]])
+        .collect();
+    layer_of(4, 4, &texels, 64.0)
+}
+
+fn blend_set(blend: Blend, unnamed: &[usize], filtering: Filtering) -> TerrainTextures {
+    let layers = std::array::from_fn(|k| {
+        (!unnamed.contains(&(k + 1))).then(|| solid_layer(LAYER_COLORS[k]))
+    });
+    TerrainTextures {
+        blend,
+        filtering,
+        base: solid_layer(BASE_COLOR),
+        layers,
+        top: top_layer(),
+        low: texture_level(4, 4, &LOW_MASK),
+        high: Some(texture_level(4, 4, &HIGH_MASK)),
+    }
+}
+
+/// The stored colour of each texel centre, row by row, worked from REN-094
+/// and REN-095 by a script apart from the crate: eight layers, then four
+/// (the second mask ignored), then eight with slots 2 and 7 unnamed.
+const EIGHT: [[f64; 3]; 16] = [
+    [200.0, 40.0, 200.0],
+    [10.0, 20.0, 250.0],
+    [149.8, 105.1, 146.7],
+    [80.0, 160.0, 240.0],
+    [130.0, 139.8, 179.9],
+    [10.0, 20.0, 250.0],
+    [28.2, 129.4, 219.6],
+    [80.0, 160.0, 240.0],
+    [100.1, 139.9, 179.8],
+    [10.0, 20.0, 250.0],
+    [52.5, 105.1, 243.9],
+    [80.0, 160.0, 240.0],
+    [80.0, 160.0, 240.0],
+    [10.0, 20.0, 250.0],
+    [113.2, 92.9, 158.9],
+    [200.0, 200.0, 40.0],
+];
+
+const FOUR: [[f64; 3]; 16] = [
+    [200.0, 40.0, 40.0],
+    [10.0, 20.0, 250.0],
+    [77.1, 80.6, 122.4],
+    [40.0, 200.0, 40.0],
+    [40.0, 40.0, 200.0],
+    [10.0, 20.0, 250.0],
+    [28.2, 129.4, 219.6],
+    [120.0, 119.4, 40.6],
+    [40.0, 40.0, 200.0],
+    [10.0, 20.0, 250.0],
+    [28.2, 129.4, 219.6],
+    [40.6, 120.6, 119.4],
+    [198.1, 41.9, 41.2],
+    [10.0, 20.0, 250.0],
+    [125.5, 129.4, 122.4],
+    [200.0, 200.0, 40.0],
+];
+
+const UNNAMED: [[f64; 3]; 16] = [
+    [200.0, 40.0, 200.0],
+    [10.0, 20.0, 250.0],
+    [77.1, 80.6, 122.4],
+    [80.0, 160.0, 240.0],
+    [100.0, 140.0, 179.7],
+    [10.0, 20.0, 250.0],
+    [28.2, 129.4, 219.6],
+    [80.0, 160.0, 240.0],
+    [100.1, 139.9, 179.8],
+    [10.0, 20.0, 250.0],
+    [52.5, 105.1, 243.9],
+    [80.0, 160.0, 240.0],
+    [80.0, 160.0, 240.0],
+    [10.0, 20.0, 250.0],
+    [76.9, 80.8, 171.0],
+    [200.0, 200.0, 40.0],
+];
+
+/// A renderer with the lit plane uploaded and its camera.
+fn lit_scene(renderer: &mut Renderer) -> (TerrainMesh, Camera) {
+    let mesh = scene(renderer, &lit_plane(), false);
+    let camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
+    (mesh, camera)
+}
+
+/// The pixel the lit plane shows at the world point `(x, z)`.
+fn lit_pixel(camera: &Camera, (x, z): (f64, f64), size: (u32, u32)) -> (u32, u32) {
+    pixel_of(&camera.view_projection(), [x, lit_surface(x, z), z], size)
+}
+
+/// Checks the centre of each of the 16 texels of a 4 by 4 grid over the map
+/// against `table`, row by row from the north.
+fn check_texel_table(frame: &Frame, camera: &Camera, table: &[[f64; 3]; 16], label: &str) {
+    for (k, stored) in table.iter().enumerate() {
+        let (c, r) = (
+            f64::from(u32::try_from(k % 4).unwrap_or(0)),
+            f64::from(u32::try_from(k / 4).unwrap_or(0)),
+        );
+        let (x, y) = lit_pixel(
+            camera,
+            (16.0 * c + 8.0, 16.0 * r + 8.0),
+            (frame.width, frame.height),
+        );
+        let want = stored_pixel(*stored, 1.0, frame.format);
+        assert!(
+            near(frame.at(x, y), want),
+            "{label}: texel ({c}, {r}) at pixel ({x}, {y}) is {:?}, want {want:?}",
+            frame.at(x, y)
+        );
+    }
+}
+
+// REN-103
+#[test]
+fn conformance_gpu_textured_blend_follows_the_program_and_the_masks() {
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let (_, camera) = lit_scene(&mut renderer);
+        for (name, set, table) in [
+            (
+                "eight",
+                blend_set(Blend::Eight, &[], Filtering::Nearest),
+                &EIGHT,
+            ),
+            (
+                "four",
+                blend_set(Blend::Four, &[], Filtering::Nearest),
+                &FOUR,
+            ),
+            (
+                "unnamed",
+                blend_set(Blend::Eight, &[2, 7], Filtering::Nearest),
+                &UNNAMED,
+            ),
+        ] {
+            must(renderer.set_terrain_textures(&set), "the set is accepted");
+            let frame = draw_frame(
+                &mut renderer,
+                &camera,
+                SIZE,
+                &format!("blend-{name}-{format:?}"),
+            );
+            check_texel_table(&frame, &camera, table, &format!("{name} {format:?}"));
+        }
+    }
+}
+
+// REN-098
+#[test]
+fn conformance_gpu_mask_lookup_reads_north_west_first_and_clamps_at_the_edges() {
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let (_, camera) = lit_scene(&mut renderer);
+        // One channel for each quadrant: the north-west texel is the first
+        // stored, then the north-east, the south-west, the south-east.
+        let mask = texture_level(
+            2,
+            2,
+            &[
+                [255, 0, 0, 0],
+                [0, 255, 0, 0],
+                [0, 0, 255, 0],
+                [0, 0, 0, 255],
+            ],
+        );
+        let mut set = blend_set(Blend::Four, &[], Filtering::Nearest);
+        set.low = mask;
+        set.top = solid_layer([10, 20, 250, 0]);
+        must(renderer.set_terrain_textures(&set), "the set is accepted");
+        let frame = draw_frame(&mut renderer, &camera, SIZE, &format!("mask-{format:?}"));
+        // Slot 1 in the north-west, 2 north-east, 3 south-west, 4 south-east;
+        // each at the quadrant's centre and a unit and a half inside the
+        // quadrant's corner at the map's edge.
+        let green = [40.0, 200.0, 40.0];
+        let blue = [40.0, 40.0, 200.0];
+        let yellow = [200.0, 200.0, 40.0];
+        let cyan = [40.0, 200.0, 200.0];
+        for (at, stored) in [
+            ((16.0, 16.0), green),
+            ((1.5, 1.5), green),
+            ((48.0, 16.0), blue),
+            ((62.5, 1.5), blue),
+            ((16.0, 48.0), yellow),
+            ((1.5, 62.5), yellow),
+            ((48.0, 48.0), cyan),
+            ((62.5, 62.5), cyan),
+        ] {
+            let (x, y) = lit_pixel(&camera, at, SIZE);
+            let want = stored_pixel(stored, 1.0, format);
+            assert!(
+                frame.is_terrain(x, y) && near(frame.at(x, y), want),
+                "{format:?}: at {at:?} pixel ({x}, {y}) is {:?}, want {want:?}",
+                frame.at(x, y)
+            );
+        }
+    }
+}
+
+// REN-100
+#[test]
+fn conformance_gpu_layer_repeats_by_world_over_scale() {
+    let tex_a = [250, 10, 10, 9];
+    let tex_b = [10, 250, 10, 9];
+    let tex_c = [10, 10, 250, 9];
+    let tex_d = [250, 250, 10, 9];
+    let rgb = |t: [u8; 4]| [f64::from(t[0]), f64::from(t[1]), f64::from(t[2])];
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let (_, camera) = lit_scene(&mut renderer);
+        // At the scale 32 on tex_a map 64 wide the texture repeats twice across
+        // and twice down, so tex_a texel is 16 units; at the scale 64 it repeats
+        // once, so tex_a texel is 32 units. The points are 8, 24, 40, and 56.
+        for (scale, grid) in [
+            (
+                32.0,
+                [
+                    [tex_a, tex_b, tex_a, tex_b],
+                    [tex_c, tex_d, tex_c, tex_d],
+                    [tex_a, tex_b, tex_a, tex_b],
+                    [tex_c, tex_d, tex_c, tex_d],
+                ],
+            ),
+            (
+                64.0,
+                [
+                    [tex_a, tex_a, tex_b, tex_b],
+                    [tex_a, tex_a, tex_b, tex_b],
+                    [tex_c, tex_c, tex_d, tex_d],
+                    [tex_c, tex_c, tex_d, tex_d],
+                ],
+            ),
+        ] {
+            let mut set = blend_set(Blend::Four, &[], Filtering::Nearest);
+            set.base = layer_of(2, 2, &[tex_a, tex_b, tex_c, tex_d], scale);
+            set.low = texture_level(1, 1, &[[0, 0, 0, 0]]);
+            set.top = solid_layer([10, 20, 250, 0]);
+            must(renderer.set_terrain_textures(&set), "the set is accepted");
+            let frame = draw_frame(
+                &mut renderer,
+                &camera,
+                SIZE,
+                &format!("repeat-{scale}-{format:?}"),
+            );
+            for (r, row) in grid.iter().enumerate() {
+                for (k, texel) in row.iter().enumerate() {
+                    let x = 8.0 + 16.0 * f64::from(u32::try_from(k).unwrap_or(0));
+                    let z = 8.0 + 16.0 * f64::from(u32::try_from(r).unwrap_or(0));
+                    let (px, py) = lit_pixel(&camera, (x, z), SIZE);
+                    let want = stored_pixel(rgb(*texel), 1.0, format);
+                    assert!(
+                        near(frame.at(px, py), want),
+                        "{format:?} scale {scale}: ({x}, {z}) is {:?}, want {want:?}",
+                        frame.at(px, py)
+                    );
+                }
+            }
+        }
+    }
+}
+
+// REN-102
+#[test]
+fn conformance_gpu_textured_pixels_hold_the_stored_value_lit() {
+    let mut set = blend_set(Blend::Four, &[], Filtering::Nearest);
+    set.base = solid_layer([128, 128, 128, 9]);
+    set.low = texture_level(1, 1, &[[0, 0, 0, 0]]);
+    set.top = solid_layer([10, 20, 250, 0]);
+    // A stored 128 at a factor of 1 is 128 on an sRGB target, and the
+    // decoding of 128/255 (0.2158605) times 255 = 55.04 on a Unorm one; at
+    // the factor 0.86 of flat ground, 110.08 and 39.82.
+    for (format, facing, flat) in [
+        (TextureFormat::Rgba8UnormSrgb, 128.0, 110.08),
+        (TextureFormat::Bgra8UnormSrgb, 128.0, 110.08),
+        (TextureFormat::Rgba8Unorm, 55.04, 39.82),
+    ] {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        must(renderer.set_terrain_textures(&set), "the set is accepted");
+        for (name, map, want) in [
+            ("facing", lit_plane(), facing),
+            ("flat", map_of(8, 64.0, 1.0, |_, _| 7), flat),
+        ] {
+            let mesh = scene(&mut renderer, &map, false);
+            let camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
+            let frame = draw_frame(
+                &mut renderer,
+                &camera,
+                SIZE,
+                &format!("colour-{name}-{format:?}"),
+            );
+            for (u, v) in [(0.3, 0.3), (0.5, 0.5), (0.7, 0.4)] {
+                let (x, y) = pixel_of(
+                    &camera.view_projection(),
+                    [
+                        u * 64.0,
+                        if name == "flat" {
+                            7.0
+                        } else {
+                            lit_surface(u * 64.0, v * 64.0)
+                        },
+                        v * 64.0,
+                    ],
+                    SIZE,
+                );
+                assert!(
+                    near(frame.at(x, y), [want; 3]),
+                    "{name} {format:?}: ({x}, {y}) is {:?}, want {want}",
+                    frame.at(x, y)
+                );
+            }
+        }
+    }
+}
+
+/// A set for each fault a device-independent buffer can show, with the
+/// error the renderer must refuse it with.
+fn refused_sets(limit: u32) -> Vec<(Error, TerrainTextures)> {
+    let mut refusals: Vec<(Error, TerrainTextures)> = Vec::new();
+    let mut short = blend_set(Blend::Four, &[], Filtering::Nearest);
+    short.base.levels[0].rgba.pop();
+    refusals.push((
+        Error::Texture {
+            item: TextureItem::Layer(0),
+            fault: TextureFault::Bytes {
+                level: 0,
+                expected: 4,
+                found: 3,
+            },
+        },
+        short,
+    ));
+    let mut zero = blend_set(Blend::Four, &[], Filtering::Nearest);
+    zero.top.levels[0] = TextureLevel {
+        width: 0,
+        height: 1,
+        rgba: Vec::new(),
+    };
+    refusals.push((
+        Error::Texture {
+            item: TextureItem::Layer(9),
+            fault: TextureFault::ZeroSide { level: 0 },
+        },
+        zero,
+    ));
+    let mut wide = blend_set(Blend::Four, &[], Filtering::Nearest);
+    wide.low = TextureLevel {
+        width: limit + 1,
+        height: 1,
+        rgba: vec![0; to_usize(limit + 1) * 4],
+    };
+    refusals.push((
+        Error::Texture {
+            item: TextureItem::Mask(0),
+            fault: TextureFault::Oversize {
+                level: 0,
+                side: limit + 1,
+                limit,
+            },
+        },
+        wide,
+    ));
+    let mut chain = blend_set(Blend::Four, &[], Filtering::Nearest);
+    chain.base.levels = vec![
+        texture_level(2, 2, &[[0; 4]; 4]),
+        texture_level(2, 2, &[[0; 4]; 4]),
+    ];
+    refusals.push((
+        Error::Texture {
+            item: TextureItem::Layer(0),
+            fault: TextureFault::Chain { level: 1 },
+        },
+        chain,
+    ));
+    let mut scale = blend_set(Blend::Four, &[], Filtering::Nearest);
+    scale.base.scale = 0.0;
+    refusals.push((
+        Error::Texture {
+            item: TextureItem::Layer(0),
+            fault: TextureFault::Scale { scale: 0.0 },
+        },
+        scale,
+    ));
+    let mut missing = blend_set(Blend::Eight, &[], Filtering::Nearest);
+    missing.high = None;
+    refusals.push((
+        Error::Texture {
+            item: TextureItem::Mask(1),
+            fault: TextureFault::Missing,
+        },
+        missing,
+    ));
+    refusals
+}
+
+// REN-105
+#[test]
+fn conformance_gpu_a_refused_set_leaves_the_frame_and_the_fallback_matches_a_bare_renderer() {
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let Some(mut renderer) = gpu(format) else {
+        return;
+    };
+    let Some(mut bare) = gpu(format) else {
+        return;
+    };
+    let (_, camera) = lit_scene(&mut renderer);
+    let _ = lit_scene(&mut bare);
+    let before = draw_frame(&mut renderer, &camera, SIZE, "refused-before");
+    let never = draw_frame(&mut bare, &camera, SIZE, "refused-bare");
+    assert_eq!(
+        before.pixels, never.pixels,
+        "a renderer given nothing draws the ramp"
+    );
+    let limit = renderer.device().limits().max_texture_dimension_2d;
+    let refusals = refused_sets(limit);
+    for (want, set) in &refusals {
+        assert_eq!(renderer.set_terrain_textures(set).as_ref(), Err(want));
+        assert!(
+            !renderer.terrain_textured(),
+            "a refused set leaves no textures: {want:?}"
+        );
+        let after = draw_frame(&mut renderer, &camera, SIZE, "refused-after");
+        assert_eq!(
+            after.pixels, before.pixels,
+            "a refused set leaves the frame: {want:?}"
+        );
+    }
+    // A set accepted, then another refused: the accepted one stays.
+    must(
+        renderer.set_terrain_textures(&blend_set(Blend::Four, &[], Filtering::Nearest)),
+        "a good set is accepted",
+    );
+    let textured = draw_frame(&mut renderer, &camera, SIZE, "refused-textured");
+    assert_ne!(
+        textured.pixels, before.pixels,
+        "the textured terrain is not the ramp"
+    );
+    let (want, bad) = &refusals[0];
+    assert_eq!(renderer.set_terrain_textures(bad).as_ref(), Err(want));
+    assert!(renderer.terrain_textured());
+    let kept = draw_frame(&mut renderer, &camera, SIZE, "refused-kept");
+    assert_eq!(
+        kept.pixels, textured.pixels,
+        "a refused set leaves the set before it"
+    );
+    renderer.clear_terrain_textures();
+    assert!(!renderer.terrain_textured());
+    let cleared = draw_frame(&mut renderer, &camera, SIZE, "refused-cleared");
+    assert_eq!(
+        cleared.pixels, never.pixels,
+        "a cleared renderer draws the ramp"
+    );
+}
+
+// REN-106
+#[test]
+fn conformance_gpu_textures_leave_the_water_the_models_and_the_list_and_the_upload_leaves_the_textures()
+ {
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let Some(mut renderer) = gpu(format) else {
+        return;
+    };
+    // The lit plane's western half is under water at elevation 14.4.
+    let map = with_water(lit_plane(), 14.4);
+    let mesh = scene(&mut renderer, &map, true);
+    let camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
+    must(renderer.upload_models(&[square(3.0)]), "a model uploads");
+    let marker = [60.0, 30.0, 40.0];
+    must(
+        renderer.set_instances(&[at(0, marker, MAGENTA, Style::Flat)]),
+        "an instance uploads",
+    );
+    let before = draw_frame(&mut renderer, &camera, SIZE, "scene-before");
+    must(
+        renderer.set_terrain_textures(&blend_set(Blend::Four, &[], Filtering::Nearest)),
+        "the set is accepted",
+    );
+    let textured = draw_frame(&mut renderer, &camera, SIZE, "scene-textured");
+    let spots = [
+        pixel_of(&camera.view_projection(), [4.0, 10.0, 4.0], SIZE),
+        pixel_of(&camera.view_projection(), marker.map(f64::from), SIZE),
+    ];
+    for (x, y) in spots {
+        assert_eq!(
+            textured.at(x, y),
+            before.at(x, y),
+            "the water and the instance at ({x}, {y}) are as they were"
+        );
+    }
+    let (tx, ty) = lit_pixel(&camera, (56.0, 8.0), SIZE);
+    assert_ne!(
+        textured.at(tx, ty),
+        before.at(tx, ty),
+        "the terrain changed"
+    );
+    must(renderer.upload(&mesh, None), "the terrain uploads again");
+    assert!(renderer.terrain_textured(), "an upload leaves the textures");
+    let again = draw_frame(&mut renderer, &camera, SIZE, "scene-reuploaded");
+    let (x, y) = lit_pixel(&camera, (8.0, 8.0), SIZE);
+    assert_eq!(
+        again.at(tx, ty),
+        textured.at(tx, ty),
+        "textured still, at the east"
+    );
+    assert_ne!(
+        again.at(x, y),
+        before.at(x, y),
+        "textured still, at the north-west"
+    );
+}
+
+// ---- REN-105, REN-108 ---------------------------------------------------
+
+/// The linear lookup's value of two stored texels `a` and `b` a share
+/// `along` of the way from `a` to `b`.
+fn mix(a: [f64; 3], b: [f64; 3], along: f64) -> [f64; 3] {
+    [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * along)
+}
+
+// REN-108
+#[test]
+fn conformance_gpu_nearest_returns_one_texel_and_linear_blends_two() {
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let Some(mut renderer) = gpu(format) else {
+        return;
+    };
+    let (_, camera) = lit_scene(&mut renderer);
+    // A first mask of two texels, 255 then 191, laid over slot 0: the
+    // weights are 1 and 127/255.
+    for (filtering, at, want) in [
+        // Nearest, inside the first texel: its weight 1.
+        (Filtering::Nearest, 30.0, [40.0, 200.0, 40.0]),
+        // Nearest, inside the second texel: 127/255 of the way to slot 1.
+        (
+            Filtering::Nearest,
+            34.0,
+            mix([200.0, 40.0, 40.0], [40.0, 200.0, 40.0], 127.0 / 255.0),
+        ),
+    ] {
+        let mut set = blend_set(Blend::Four, &[], filtering);
+        set.low = texture_level(2, 1, &[[255, 0, 0, 0], [191, 0, 0, 0]]);
+        set.top = solid_layer([10, 20, 250, 0]);
+        must(renderer.set_terrain_textures(&set), "the set is accepted");
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "filter");
+        let (x, y) = lit_pixel(&camera, (at, 32.0), SIZE);
+        let want = stored_pixel(want, 1.0, format);
+        assert!(
+            near(frame.at(x, y), want),
+            "{filtering:?} at x = {at}: {:?}, want {want:?}",
+            frame.at(x, y)
+        );
+    }
+    // Linear, at the border of the two texels: the mean of the two values
+    // 255 and 191, 223/255, a weight of 191/255 laid over slot 0.
+    let mut set = blend_set(Blend::Four, &[], Filtering::Linear);
+    set.low = texture_level(2, 1, &[[255, 0, 0, 0], [191, 0, 0, 0]]);
+    set.top = solid_layer([10, 20, 250, 0]);
+    must(renderer.set_terrain_textures(&set), "the set is accepted");
+    let frame = draw_frame(&mut renderer, &camera, SIZE, "filter-linear");
+    let target = lit_pixel(&camera, (32.0, 32.0), SIZE);
+    let (wx, _) = surface_under(
+        &camera.view_projection(),
+        centre_ndc(target.0, target.1, SIZE),
+        &lit_surface,
+        (32.0, 32.0),
+    );
+    // The lookup is linear in x between the texel centres at 16 and 48.
+    let m = (255.0 + (191.0 - 255.0) * ((wx - 16.0) / 32.0)) / 255.0;
+    let weight = (2.0 * m - 1.0_f64).clamp(0.0, 1.0);
+    let want = stored_pixel(
+        mix([200.0, 40.0, 40.0], [40.0, 200.0, 40.0], weight),
+        1.0,
+        format,
+    );
+    assert!(
+        near(frame.at(target.0, target.1), want),
+        "linear at x = {wx}: {:?}, want {want:?}",
+        frame.at(target.0, target.1)
+    );
+}
+
+// REN-109
+#[test]
+fn conformance_gpu_linear_lookups_clamp_masks_and_repeat_layers() {
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let Some(mut renderer) = gpu(format) else {
+        return;
+    };
+    let (_, camera) = lit_scene(&mut renderer);
+    // The mask: 255 then 0 over slot 1. A clamped lookup one unit inside
+    // the west edge holds the first texel whole, weight 1; a repeating one
+    // would blend in the last texel.
+    let mut set = blend_set(Blend::Four, &[], Filtering::Linear);
+    set.low = texture_level(2, 1, &[[255, 0, 0, 0], [0, 0, 0, 0]]);
+    set.top = solid_layer([10, 20, 250, 0]);
+    must(renderer.set_terrain_textures(&set), "the set is accepted");
+    let frame = draw_frame(&mut renderer, &camera, SIZE, "linear-mask");
+    let (x, y) = lit_pixel(&camera, (1.5, 32.0), SIZE);
+    let want = stored_pixel([40.0, 200.0, 40.0], 1.0, format);
+    assert!(
+        near(frame.at(x, y), want),
+        "the mask clamps at the west edge: {:?}, want {want:?}",
+        frame.at(x, y)
+    );
+    // The layer: two texels A, B over one repeat of 64 units. Near the east
+    // edge the lookup blends B with A, the first texel again, a share
+    // frac of the way, and not with B itself.
+    let a = [250.0, 10.0, 10.0];
+    let b = [10.0, 250.0, 10.0];
+    let mut set = blend_set(Blend::Four, &[], Filtering::Linear);
+    set.base = layer_of(2, 1, &[[250, 10, 10, 9], [10, 250, 10, 9]], 64.0);
+    set.low = texture_level(1, 1, &[[0, 0, 0, 0]]);
+    set.top = solid_layer([10, 20, 250, 0]);
+    must(renderer.set_terrain_textures(&set), "the set is accepted");
+    let frame = draw_frame(&mut renderer, &camera, SIZE, "linear-layer");
+    let target = lit_pixel(&camera, (62.0, 32.0), SIZE);
+    let (wx, _) = surface_under(
+        &camera.view_projection(),
+        centre_ndc(target.0, target.1, SIZE),
+        &lit_surface,
+        (62.0, 32.0),
+    );
+    // Texel centres at 16 and 48 (and 80 for the repeat of A).
+    let want = stored_pixel(mix(b, a, (wx - 48.0) / 32.0), 1.0, format);
+    assert!(
+        near(frame.at(target.0, target.1), want),
+        "the layer repeats at x = {wx}: {:?}, want {want:?}",
+        frame.at(target.0, target.1)
+    );
+}
+
+// REN-108
+#[test]
+fn conformance_gpu_filtered_lookup_chooses_a_smaller_level_where_texels_crowd() {
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let Some(mut renderer) = gpu(format) else {
+        return;
+    };
+    let (_, camera) = lit_scene(&mut renderer);
+    // Level 0, 8 by 8 texels alternating red and blue; level 1, 4 by 4
+    // green. At a scale of 1 the map shows 64 repeats of 8 texels across,
+    // about 3.6 texels to a pixel at this size, so level 1 is chosen.
+    let level0: Vec<[u8; 4]> = (0..64)
+        .map(|k| {
+            if (k % 8 + k / 8) % 2 == 0 {
+                [250, 10, 10, 9]
+            } else {
+                [10, 10, 250, 9]
+            }
+        })
+        .collect();
+    let mut set = blend_set(Blend::Four, &[], Filtering::Linear);
+    set.base = Layer {
+        levels: vec![
+            texture_level(8, 8, &level0),
+            texture_level(4, 4, &[[10, 250, 10, 9]; 16]),
+        ],
+        scale: 1.0,
+    };
+    set.low = texture_level(1, 1, &[[0, 0, 0, 0]]);
+    set.top = solid_layer([10, 20, 250, 0]);
+    must(renderer.set_terrain_textures(&set), "the set is accepted");
+    let frame = draw_frame(&mut renderer, &camera, SIZE, "levels");
+    let mut sampled = Vec::new();
+    for iz in 1..9_u32 {
+        for ix in 1..9_u32 {
+            let at = (f64::from(ix) * 7.0, f64::from(iz) * 7.0);
+            let (x, y) = lit_pixel(&camera, at, SIZE);
+            let p = frame.at(x, y);
+            sampled.push(format!("{},{},{}", p[0], p[1], p[2]));
+            assert!(
+                near(p, [10.0, 250.0, 10.0]),
+                "level 1 is chosen where texels crowd: ({x}, {y}) is {p:?}"
+            );
+        }
+    }
+    println!(
+        "LEVEL_SAMPLE {} {}",
+        renderer.adapter_name(),
+        sampled.join(" ")
+    );
+    // The measurement: at a scale of 2 the map shows about 1.8 texels to a
+    // pixel, so the lookup falls between the two levels; the pixels read are
+    // printed for a comparison of two adapters, and nothing is asserted.
+    set.base.scale = 2.0;
+    must(renderer.set_terrain_textures(&set), "the set is accepted");
+    let frame = draw_frame(&mut renderer, &camera, SIZE, "levels-between");
+    let mut between = Vec::new();
+    for iz in 1..9_u32 {
+        for ix in 1..9_u32 {
+            let (x, y) = lit_pixel(&camera, (f64::from(ix) * 7.0, f64::from(iz) * 7.0), SIZE);
+            let p = frame.at(x, y);
+            between.push(format!("{},{},{}", p[0], p[1], p[2]));
+        }
+    }
+    println!(
+        "LEVEL_BETWEEN {} {}",
+        renderer.adapter_name(),
+        between.join(" ")
+    );
+}
+
+// ---- REN-102: the third module -----------------------------------------
+
+// REN-107
+#[test]
+fn render_textured_shader_source_is_a_third_module_assembled_from_the_constants() {
+    use supercom_render::wgpu::naga::{
+        ShaderStage,
+        front::wgsl,
+        valid::{Capabilities, ValidationFlags, Validator},
+    };
+    let source = textured_shader_source();
+    let module = must(wgsl::parse_str(&source), "naga parses the textured shader");
+    must(
+        Validator::new(ValidationFlags::all(), Capabilities::default()).validate(&module),
+        "naga validates the textured shader",
+    );
+    let names: Vec<(&str, ShaderStage)> = module
+        .entry_points
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.stage))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("vs_textured", ShaderStage::Vertex),
+            ("fs_textured", ShaderStage::Fragment)
+        ],
+        "the module's two entry points"
+    );
+    let bound = module
+        .global_variables
+        .iter()
+        .filter(|(_, v)| v.binding.is_some())
+        .count();
+    // The frame uniform, the textured uniform, two samplers, twelve textures.
+    assert_eq!(bound, 16, "bound globals");
+    for number in LIGHT_DIRECTION.iter().chain([&AMBIENT]) {
+        assert!(
+            source.contains(&format!("{number:?}")),
+            "the source writes {number:?} from the Rust constant"
+        );
+    }
+}
+
+/// Pins REN-107's sentence that the module's shader writes the transfer
+/// function of REN-101: the five numbers 0.04045, 12.92, 0.055, 1.055, and
+/// 2.4 are in the source, which no pixel could show within 2 in 255 for the
+/// linear segment's divisor.
+#[test]
+fn render_textured_shader_source_holds_the_transfer_function() {
+    let source = textured_shader_source();
+    for number in ["0.04045", "12.92", "0.055", "1.055", "2.4"] {
+        assert!(
+            source.contains(number),
+            "the source holds the transfer function's {number}"
+        );
+    }
+    assert!(
+        source.contains("v / 12.92"),
+        "the linear segment divides by 12.92"
+    );
+}
+
+/// Pins REN-101's sentence that the interpolated normal is renormalized: the
+/// facing plane's normals are scaled to twice their length before the upload,
+/// and a stored 128 still reads 128 in the sRGB formats and 55 in `Rgba8Unorm`,
+/// the factor 1 of the unit normals.
+#[test]
+fn conformance_gpu_textured_shader_renormalizes_the_normal() {
+    let mut set = blend_set(Blend::Four, &[], Filtering::Nearest);
+    set.base = solid_layer([128, 128, 128, 9]);
+    set.low = texture_level(1, 1, &[[0, 0, 0, 0]]);
+    set.top = solid_layer([10, 20, 250, 0]);
+    for (format, want) in [
+        (TextureFormat::Rgba8UnormSrgb, 128.0),
+        (TextureFormat::Bgra8UnormSrgb, 128.0),
+        (TextureFormat::Rgba8Unorm, 55.04),
+    ] {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        must(renderer.set_terrain_textures(&set), "the set is accepted");
+        let mut mesh = mesh_of(&lit_plane());
+        for normal in &mut mesh.normals {
+            *normal = normal.map(|c| 2.0 * c);
+        }
+        must(renderer.upload(&mesh, None), "the mesh uploads");
+        let camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "long-normals");
+        for at in [(20.0, 20.0), (32.0, 32.0), (44.0, 20.0)] {
+            let (x, y) = lit_pixel(&camera, at, SIZE);
+            assert!(
+                near(frame.at(x, y), [want; 3]),
+                "{format:?} at {at:?}: {:?}, want {want}",
+                frame.at(x, y)
+            );
+        }
+    }
+}
+
+/// Pins REN-097's sentence that a mask is looked up across the whole map,
+/// (x / width, z / height): on a map 64 wide and 32 deep, a mask of 2 by 2
+/// texels, one channel each, reads the layers of slots 1, 2, 3, and 4 at
+/// points inside the north-west, north-east, south-west, and south-east
+/// quarters, so that swapping the two extents reads another texel at
+/// (12, 26) and (52, 26).
+#[test]
+fn conformance_gpu_mask_lookup_divides_by_each_extent_on_a_map_that_is_not_square() {
+    let mut map = map_of(8, 64.0, 0.1, |i, j| {
+        i16::try_from(36 * i + 24 * j).unwrap_or(0)
+    });
+    map.height = 32.0;
+    let mut set = blend_set(Blend::Four, &[], Filtering::Nearest);
+    set.low = texture_level(
+        2,
+        2,
+        &[
+            [255, 0, 0, 0],
+            [0, 255, 0, 0],
+            [0, 0, 255, 0],
+            [0, 0, 0, 255],
+        ],
+    );
+    set.top = solid_layer([10, 20, 250, 0]);
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        must(renderer.set_terrain_textures(&set), "the set is accepted");
+        let mesh = scene(&mut renderer, &map, false);
+        let camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "not-square");
+        for (at, stored) in [
+            ((12.0, 6.0), [40.0, 200.0, 40.0]),
+            ((52.0, 6.0), [40.0, 40.0, 200.0]),
+            ((12.0, 26.0), [200.0, 200.0, 40.0]),
+            ((52.0, 26.0), [40.0, 200.0, 200.0]),
+        ] {
+            let (x, y) = lit_pixel(&camera, at, SIZE);
+            let want = stored_pixel(stored, 1.0, format);
+            assert!(
+                frame.is_terrain(x, y) && near(frame.at(x, y), want),
+                "{format:?} at {at:?}: {:?}, want {want:?}",
+                frame.at(x, y)
+            );
+        }
+    }
+}
+
+/// Pins REN-093's weight on the shader, where the pure test pins it on the
+/// CPU: a layer of 255 in the first channel, blended over a base of 0 by a
+/// mask byte of 160 or 191, shows the weight twice the value less one,
+/// 65/255 and 127/255, so a weight wrong by one hundredth (2.55 in 255)
+/// misses the tolerance of 2 in at least one case.
+#[test]
+fn conformance_gpu_mask_weight_is_twice_the_value_less_one() {
+    let map = lit_plane();
+    let mut set = blend_set(Blend::Four, &[], Filtering::Nearest);
+    set.base = solid_layer([0, 0, 0, 9]);
+    set.layers[0] = Some(solid_layer([255, 0, 0, 9]));
+    set.low = texture_level(
+        2,
+        2,
+        &[
+            [160, 0, 0, 0],
+            [191, 0, 0, 0],
+            [160, 0, 0, 0],
+            [191, 0, 0, 0],
+        ],
+    );
+    set.top = solid_layer([10, 20, 250, 0]);
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        must(renderer.set_terrain_textures(&set), "the set is accepted");
+        let mesh = scene(&mut renderer, &map, false);
+        let camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "mask-weight");
+        for (at, stored) in [((12.0, 20.0), 65.0), ((52.0, 20.0), 127.0)] {
+            let (x, y) = lit_pixel(&camera, at, SIZE);
+            let want = stored_pixel([stored, 0.0, 0.0], 1.0, format);
+            assert!(
+                frame.is_terrain(x, y) && near(frame.at(x, y), want),
+                "{format:?} at {at:?}: {:?}, want {want:?}",
+                frame.at(x, y)
+            );
+        }
+    }
+}
+
+// ---- the textured models (REN-118 to REN-136) ---------------------------
+
+/// The army colour of the textured models' tests, linear.
+const ARMY: [f32; 3] = [0.8, 0.2, 0.1];
+
+/// `square(16)` with coordinate pairs running from (0, 0) at its north-west
+/// corner to (span, span) at its south-east one: u along +x, v along +z.
+fn textured_square(span: f32) -> Model {
+    Model {
+        coordinates: vec![[0.0, 0.0], [0.0, span], [span, 0.0], [span, span]],
+        ..square(16.0)
+    }
+}
+
+/// The colour texture's four texels, row by row from the first stored row,
+/// and the second texture's alphas, in the same order. The colour texture's
+/// alpha is 0 where the second texture's is 0 and a texel must still show.
+const COLOUR_TEXELS: [[u8; 4]; 4] = [
+    [200, 40, 40, 0],
+    [40, 200, 40, 255],
+    [40, 40, 200, 128],
+    [200, 200, 40, 255],
+];
+const SECOND_ALPHAS: [u8; 4] = [0, 255, 128, 64];
+
+/// The stored value, 0 to 255, each texel shows before the light: the colour
+/// texture's where the second alpha is 0, the army colour (0.8, 0.2, 0.1)
+/// encoded (231.115, 123.555, 89.044) where it is 255, and the stored mix
+/// t * (1 - a) + 255 * encode(c) * a between.
+const SHOWN: [[f64; 3]; 4] = [
+    [200.0, 40.0, 40.0],
+    [231.115, 123.555, 89.044],
+    [135.932, 81.941, 144.304],
+    [207.809, 180.814, 52.309],
+];
+
+fn model_textures(
+    filtering: Filtering,
+    colour: &[[u8; 4]],
+    second: &[[u8; 4]],
+    side: (u32, u32),
+) -> ModelTextures {
+    ModelTextures {
+        filtering,
+        colour: vec![texture_level(side.0, side.1, colour)],
+        second: vec![texture_level(side.0, side.1, second)],
+    }
+}
+
+fn square_textures(filtering: Filtering) -> ModelTextures {
+    let second: Vec<[u8; 4]> = SECOND_ALPHAS.iter().map(|&a| [9, 9, 9, a]).collect();
+    model_textures(filtering, &COLOUR_TEXELS, &second, (2, 2))
+}
+
+/// The ground scene with `models` uploaded and the lit instance of model 0
+/// at (32, 8, 32) in the army colour.
+fn textured_scene(renderer: &mut Renderer, models: &[Model]) -> Camera {
+    let camera = ground_scene(renderer);
+    must(renderer.upload_models(models), "the set uploads");
+    must(
+        renderer.set_instances(&[at(0, [32.0, 8.0, 32.0], ARMY, Style::Lit)]),
+        "the list is stored",
+    );
+    camera
+}
+
+/// The centres of the square's four texels, north-west first, row by row.
+const CENTRES: [[f32; 3]; 4] = [
+    [24.0, 8.0, 24.0],
+    [40.0, 8.0, 24.0],
+    [24.0, 8.0, 40.0],
+    [40.0, 8.0, 40.0],
+];
+
+// REN-126
+#[test]
+fn conformance_gpu_textured_model_pixels_match_the_colour_function() {
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let camera = textured_scene(&mut renderer, &[textured_square(1.0)]);
+        must(
+            renderer.set_model_textures(0, &square_textures(Filtering::Nearest)),
+            "the pair is accepted",
+        );
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-square");
+        for (centre, shown) in CENTRES.iter().zip(SHOWN) {
+            let want = stored_pixel(shown, 0.86, format);
+            let got = probe(&frame, &camera, *centre);
+            assert!(
+                near(got, want),
+                "{format:?} at {centre:?}: {got:?}, want {want:?}"
+            );
+        }
+    }
+}
+
+// REN-139
+#[test]
+fn conformance_gpu_textured_model_turns_the_normal_and_dims_only_the_army_part() {
+    let half_turn = std::f32::consts::FRAC_PI_2;
+    let tilted_model = Model {
+        coordinates: vec![[0.5, 0.5]; 4],
+        ..tilted()
+    };
+    let one = |colour: [u8; 4], alpha: u8| {
+        model_textures(Filtering::Nearest, &[colour], &[[1, 2, 3, alpha]], (1, 1))
+    };
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let camera = ground_scene(&mut renderer);
+        must(
+            renderer.upload_models(&[tilted_model.clone(), textured_square(1.0)]),
+            "the set uploads",
+        );
+        // A tilted model at the scale 0.25 turned a quarter: the light
+        // factor is 0.5464, as REN-053 works out; the stored mix of the
+        // texel (200, 100, 50) and the army colour at the alpha 128 is
+        // (215.618, 111.824, 69.598).
+        must(
+            renderer.set_model_textures(0, &one([200, 100, 50, 255], 128)),
+            "the pair is accepted",
+        );
+        let lit_at = [32.0, 8.0, 32.0];
+        let mut lit = at(0, lit_at, ARMY, Style::Lit);
+        lit.transform = must(placement(lit_at, half_turn, 0.25, 0.0), "placement");
+        must(renderer.set_instances(&[lit]), "the list is stored");
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-tilted");
+        let want = stored_pixel([215.618, 111.824, 69.598], 0.5464, format);
+        let got = probe(&frame, &camera, lit_at);
+        assert!(near(got, want), "{format:?} tilted: {got:?}, want {want:?}");
+        // The instance's colour dimmed to 0.4 of the army's: (0.32, 0.08,
+        // 0.04), stored (153.317, 79.893, 56.334). Where the second alpha is
+        // 255 the pixel is that, and where it is 0 it is the colour texture's
+        // (200, 100, 50), undimmed.
+        let dimmed = [0.32, 0.08, 0.04];
+        for (alpha, shown) in [(255, [153.317, 79.893, 56.334]), (0, [200.0, 100.0, 50.0])] {
+            must(
+                renderer.set_model_textures(1, &one([200, 100, 50, 255], alpha)),
+                "the pair is accepted",
+            );
+            must(
+                renderer.set_instances(&[at(1, lit_at, dimmed, Style::Lit)]),
+                "the list is stored",
+            );
+            let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-dimmed");
+            let want = stored_pixel(shown, 0.86, format);
+            let got = probe(&frame, &camera, lit_at);
+            assert!(
+                near(got, want),
+                "{format:?} dimmed, alpha {alpha}: {got:?}, want {want:?}"
+            );
+        }
+    }
+}
+
+// REN-138
+#[test]
+fn conformance_gpu_textured_model_is_dimmed_whole_by_the_instance_factor() {
+    // A square whose normals lie along the light, so the light factor is 1,
+    // with the colour texel (200, 120, 60) and the army colour (0.9, 0.1,
+    // 0.1) dimmed by 0.4, 0.7, and 1: the instance's colour is the army's
+    // times the factor, and the factor dims the whole fragment once. Where
+    // the second alpha is 0 the pixel is the texel's linear colour times the
+    // factor; where it is 255 it is the dimmed army colour itself.
+    let facing_light = Model {
+        normals: vec![LIGHT_DIRECTION; 4],
+        ..textured_square(1.0)
+    };
+    let army = [0.9_f32, 0.1, 0.1];
+    let factors = [0.4_f32, 0.7, 1.0];
+    // Rgba8UnormSrgb and Bgra8UnormSrgb read back the stored values, Unorm
+    // the linear ones.
+    let want = |alpha: u8, srgb: bool| -> [[f64; 3]; 3] {
+        match (alpha, srgb) {
+            (0, true) => [
+                [132.0, 77.0, 37.0],
+                [170.0, 101.0, 50.0],
+                [200.0, 120.0, 60.0],
+            ],
+            (0, false) => [[59.0, 19.0, 5.0], [103.0, 34.0, 8.0], [147.0, 48.0, 12.0]],
+            (_, true) => [
+                [162.0, 56.0, 56.0],
+                [208.0, 75.0, 75.0],
+                [243.0, 89.0, 89.0],
+            ],
+            (_, false) => [[92.0, 10.0, 10.0], [161.0, 18.0, 18.0], [230.0, 26.0, 26.0]],
+        }
+    };
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let camera = ground_scene(&mut renderer);
+        must(
+            renderer.upload_models(std::slice::from_ref(&facing_light)),
+            "the set uploads",
+        );
+        let lit_at = [32.0, 8.0, 32.0];
+        for alpha in [0_u8, 255] {
+            must(
+                renderer.set_model_textures(
+                    0,
+                    &model_textures(
+                        Filtering::Nearest,
+                        &[[200, 120, 60, 255]],
+                        &[[1, 2, 3, alpha]],
+                        (1, 1),
+                    ),
+                ),
+                "the pair is accepted",
+            );
+            for (factor, expected) in factors.iter().zip(want(alpha, format.is_srgb())) {
+                let mut instance = at(0, lit_at, army.map(|c| c * factor), Style::Lit);
+                instance.dimming = *factor;
+                must(renderer.set_instances(&[instance]), "the list is stored");
+                let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-dimmed-whole");
+                let got = probe(&frame, &camera, lit_at);
+                assert!(
+                    near(got, expected),
+                    "{format:?} factor {factor}, second alpha {alpha}: {got:?}, want {expected:?}"
+                );
+            }
+        }
+    }
+}
+
+// REN-128
+#[test]
+fn conformance_gpu_model_coordinates_are_used_as_stored_and_repeat() {
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        // Coordinates from 0 to 2 across the square: the 2 by 2 texture
+        // shows twice across and down, texel (0, 0) at the north-west of
+        // each repeat, v = 0 at the first stored row.
+        let camera = textured_scene(&mut renderer, &[textured_square(2.0)]);
+        must(
+            renderer.set_model_textures(0, &square_textures(Filtering::Nearest)),
+            "the pair is accepted",
+        );
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-repeat");
+        for row in 0..4_u8 {
+            for column in 0..4_u8 {
+                let at_point = [
+                    20.0 + 8.0 * f32::from(column),
+                    8.0,
+                    20.0 + 8.0 * f32::from(row),
+                ];
+                let shown = SHOWN[usize::from(row % 2) * 2 + usize::from(column % 2)];
+                let want = stored_pixel(shown, 0.86, format);
+                let got = probe(&frame, &camera, at_point);
+                assert!(
+                    near(got, want),
+                    "{format:?} repeat ({column}, {row}): {got:?}, want {want:?}"
+                );
+            }
+        }
+    }
+}
+
+// REN-129
+#[test]
+fn conformance_gpu_linear_filtering_blends_neighbouring_texels() {
+    let Some(mut renderer) = gpu(SRGB) else {
+        return;
+    };
+    let camera = textured_scene(&mut renderer, &[textured_square(1.0)]);
+    // A second alpha of 0 everywhere: the colour texture alone. On the line
+    // between the first two texels of the first row the filtered lookup is
+    // their mean, (185, 55, 40), the nearest one a texel's own value.
+    let second = [[0, 0, 0, 0]; 4];
+    let plain = [
+        [200, 40, 40, 255],
+        [170, 70, 40, 255],
+        [0, 0, 0, 255],
+        [0, 0, 0, 255],
+    ];
+    must(
+        renderer.set_model_textures(
+            0,
+            &model_textures(Filtering::Linear, &plain, &second, (2, 2)),
+        ),
+        "the pair is accepted",
+    );
+    let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-linear");
+    let between = probe(&frame, &camera, [32.0, 8.0, 24.0]);
+    let want = stored_pixel([185.0, 55.0, 40.0], 0.86, SRGB);
+    assert!(near(between, want), "filtered: {between:?}, want {want:?}");
+    must(
+        renderer.set_model_textures(
+            0,
+            &model_textures(Filtering::Nearest, &plain, &second, (2, 2)),
+        ),
+        "the pair is accepted",
+    );
+    let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-nearest");
+    let inside = probe(&frame, &camera, [28.0, 8.0, 24.0]);
+    let want = stored_pixel([200.0, 40.0, 40.0], 0.86, SRGB);
+    assert!(near(inside, want), "nearest: {inside:?}, want {want:?}");
+}
+
+// REN-127
+#[test]
+fn conformance_gpu_textured_model_is_lit_style_only_and_hidden_like_a_lit_one() {
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let camera = ground_scene(&mut renderer);
+        let down = Model {
+            indices: vec![0, 2, 1, 2, 3, 1],
+            ..textured_square(1.0)
+        };
+        must(
+            renderer.upload_models(&[textured_square(1.0), square(16.0), down]),
+            "the set uploads",
+        );
+        must(
+            renderer.set_model_textures(0, &square_textures(Filtering::Nearest)),
+            "the pair is accepted",
+        );
+        must(
+            renderer.set_model_textures(2, &square_textures(Filtering::Nearest)),
+            "the pair is accepted",
+        );
+        // Model 0 lit at the centre: textured. Model 1, with no pairs, lit
+        // to its north: REN-052's colour. Model 0 flat to its south: the
+        // colour as given. Model 2, facing down and textured, lit to the
+        // east, is not drawn, and model 0 lit below the ground to the west
+        // is hidden by the ground.
+        let list = [
+            at(0, [32.0, 8.0, 32.0], ARMY, Style::Lit),
+            at(1, [32.0, 8.0, 0.0], ARMY, Style::Lit),
+            at(0, [32.0, 8.0, 64.0], ARMY, Style::Flat),
+            at(2, [64.0, 8.0, 32.0], ARMY, Style::Lit),
+            at(0, [0.0, -8.0, 32.0], ARMY, Style::Lit),
+        ];
+        must(renderer.set_instances(&list), "the list is stored");
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-styles");
+        let textured = probe(&frame, &camera, [24.0, 8.0, 24.0]);
+        let want = stored_pixel(SHOWN[0], 0.86, format);
+        assert!(near(textured, want), "{format:?} textured: {textured:?}");
+        let plain = probe(&frame, &camera, [32.0, 8.0, 0.0]);
+        assert!(
+            near(plain, expected(scaled(ARMY, 0.86), format)),
+            "{format:?} a model without pairs is drawn as before: {plain:?}"
+        );
+        let flat = probe(&frame, &camera, [32.0, 8.0, 56.0]);
+        assert!(
+            near(flat, expected(ARMY, format)),
+            "{format:?} a flat instance is flat: {flat:?}"
+        );
+        let ground_pixel = expected(GROUND, format);
+        for (label, point) in [("culled", [60.0, 8.0, 32.0]), ("hidden", [4.0, 0.0, 32.0])] {
+            let got = probe(&frame, &camera, point);
+            assert!(
+                near(got, ground_pixel),
+                "{format:?} {label} shows the ground: {got:?}"
+            );
+        }
+    }
+}
+
+// REN-127
+#[test]
+fn conformance_gpu_textured_instances_write_depth() {
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let camera = ground_scene(&mut renderer);
+        must(
+            renderer.upload_models(&[textured_square(1.0)]),
+            "the set uploads",
+        );
+        // The second alpha of 255 shows the instance's colour alone.
+        let one = model_textures(
+            Filtering::Nearest,
+            &[[10, 10, 10, 255]],
+            &[[0, 0, 0, 255]],
+            (1, 1),
+        );
+        must(renderer.set_model_textures(0, &one), "the pair is accepted");
+        // The nearer instance, 12 above the ground, is listed first and the
+        // farther one, 8 above it, after it, over the same pixels: only the
+        // depth write of the first keeps the farther one from being drawn
+        // over it.
+        let farther = [0.1, 0.6, 0.2];
+        must(
+            renderer.set_instances(&[
+                at(0, [32.0, 12.0, 32.0], ARMY, Style::Lit),
+                at(0, [32.0, 8.0, 32.0], farther, Style::Lit),
+            ]),
+            "the list is stored",
+        );
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-depth");
+        // The army colour (0.8, 0.2, 0.1) encoded is (231.115, 123.555,
+        // 89.044), lit at 0.86.
+        let want = stored_pixel([231.115, 123.555, 89.044], 0.86, format);
+        let got = probe(&frame, &camera, [32.0, 12.0, 32.0]);
+        assert!(
+            near(got, want),
+            "{format:?} the nearer textured instance holds the pixel: {got:?}, want {want:?}"
+        );
+    }
+}
+
+// REN-120
+#[test]
+fn conformance_gpu_model_upload_refuses_bad_coordinates_and_changes_nothing() {
+    let Some(mut renderer) = gpu(SRGB) else {
+        return;
+    };
+    let camera = textured_scene(&mut renderer, &[textured_square(1.0)]);
+    must(
+        renderer.set_model_textures(0, &square_textures(Filtering::Nearest)),
+        "the pair is accepted",
+    );
+    let before = draw_frame(&mut renderer, &camera, SIZE, "coordinates-before");
+    let mut short = textured_square(1.0);
+    short.coordinates.pop();
+    assert!(
+        matches!(
+            renderer.upload_models(&[short]),
+            Err(Error::ModelCoordinateCount {
+                model: 0,
+                vertices: 4,
+                coordinates: 3
+            })
+        ),
+        "a pair short is refused"
+    );
+    let mut wild = textured_square(1.0);
+    wild.coordinates[3][0] = f32::NAN;
+    assert!(
+        matches!(
+            renderer.upload_models(&[square(16.0), wild]),
+            Err(Error::ModelCoordinateNonFinite {
+                model: 1,
+                vertex: 3
+            })
+        ),
+        "a pair that is not finite is refused"
+    );
+    let after = draw_frame(&mut renderer, &camera, SIZE, "coordinates-after");
+    assert!(
+        before.pixels == after.pixels,
+        "a refused set leaves the set, the list, and the textures"
+    );
+}
+
+// REN-122
+#[test]
+fn conformance_gpu_refused_model_textures_change_nothing() {
+    let Some(mut renderer) = gpu(SRGB) else {
+        return;
+    };
+    let camera = textured_scene(&mut renderer, &[textured_square(1.0), square(16.0)]);
+    must(
+        renderer.set_model_textures(0, &square_textures(Filtering::Nearest)),
+        "the pair is accepted",
+    );
+    let before = draw_frame(&mut renderer, &camera, SIZE, "refused-before");
+    let mut broken = square_textures(Filtering::Nearest);
+    broken.second[0].rgba.pop();
+    let refusals = [
+        (0, broken.clone()),
+        (1, square_textures(Filtering::Nearest)),
+        (2, square_textures(Filtering::Nearest)),
+    ];
+    let wants = [
+        Error::Texture {
+            item: TextureItem::ModelSecond(0),
+            fault: TextureFault::Bytes {
+                level: 0,
+                expected: 16,
+                found: 15,
+            },
+        },
+        Error::ModelWithoutCoordinates { model: 1 },
+        Error::ModelTextureIndex {
+            model: 2,
+            models: 2,
+        },
+    ];
+    for ((model, textures), want) in refusals.iter().zip(&wants) {
+        assert_eq!(
+            renderer.set_model_textures(*model, textures).as_ref(),
+            Err(want)
+        );
+    }
+    let after = draw_frame(&mut renderer, &camera, SIZE, "refused-after");
+    assert!(
+        before.pixels == after.pixels,
+        "a refused pair leaves the model's textures and everything else as they were"
+    );
+}
+
+// REN-130
+#[test]
+fn conformance_gpu_textures_stay_until_a_new_set() {
+    let Some(mut renderer) = gpu(SRGB) else {
+        return;
+    };
+    let camera = textured_scene(&mut renderer, &[textured_square(1.0)]);
+    must(
+        renderer.set_model_textures(0, &square_textures(Filtering::Nearest)),
+        "the pair is accepted",
+    );
+    let textured = stored_pixel(SHOWN[0], 0.86, SRGB);
+    let shows = |renderer: &mut Renderer, label: &str| {
+        let frame = draw_frame(renderer, &camera, SIZE, label);
+        probe(&frame, &camera, CENTRES[0])
+    };
+    assert!(near(shows(&mut renderer, "stay-first"), textured));
+    must(
+        renderer.set_instances(&[at(0, [32.0, 8.0, 32.0], ARMY, Style::Lit)]),
+        "a new list is stored",
+    );
+    assert!(
+        near(shows(&mut renderer, "stay-list"), textured),
+        "a new instance list leaves the textures"
+    );
+    let mesh = mesh_of(&ground());
+    must(renderer.upload(&mesh, None), "the terrain uploads again");
+    assert!(
+        near(shows(&mut renderer, "stay-terrain"), textured),
+        "the terrain's upload leaves the textures"
+    );
+    assert!(
+        renderer
+            .upload_models(&[Model {
+                indices: vec![0, 1],
+                ..textured_square(1.0)
+            }])
+            .is_err(),
+        "a malformed set is refused"
+    );
+    assert!(
+        near(shows(&mut renderer, "stay-refused"), textured),
+        "a refused set leaves the textures"
+    );
+    must(
+        renderer.upload_models(&[textured_square(1.0)]),
+        "a new set uploads",
+    );
+    must(
+        renderer.set_instances(&[at(0, [32.0, 8.0, 32.0], ARMY, Style::Lit)]),
+        "the list is stored",
+    );
+    assert!(
+        near(
+            shows(&mut renderer, "stay-new-set"),
+            expected(scaled(ARMY, 0.86), SRGB)
+        ),
+        "a new set drops the textures: its model is drawn lit in the army colour"
+    );
+}
+
+/// Parses and validates the textured model module without an adapter.
+fn check_textured_model_shader(source: &str) {
+    use supercom_render::wgpu::naga::{
+        ShaderStage,
+        front::wgsl,
+        valid::{Capabilities, ValidationFlags, Validator},
+    };
+    let module = must(wgsl::parse_str(source), "naga parses the shader");
+    must(
+        Validator::new(ValidationFlags::all(), Capabilities::default()).validate(&module),
+        "naga validates the shader",
+    );
+    let entries: Vec<(&str, ShaderStage)> = module
+        .entry_points
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.stage))
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            ("vs_textured_model", ShaderStage::Vertex),
+            ("fs_textured_model", ShaderStage::Fragment)
+        ],
+        "two entry points"
+    );
+}
+
+// REN-125
+#[test]
+fn render_textured_model_shader_source_is_a_fourth_module_assembled_from_the_constants() {
+    let source = textured_model_shader_source();
+    check_textured_model_shader(&source);
+    for other in [
+        shader_source(),
+        model_shader_source(),
+        textured_shader_source(),
+    ] {
+        assert!(
+            !other.contains("vs_textured_model") && !other.contains("fs_textured_model"),
+            "the other modules have no entry point of the fourth"
+        );
+    }
+    for entry in ["vs_lit", "fs_lit", "vs_flat", "fs_flat", "vs_textured"] {
+        assert!(
+            !source.contains(&format!("fn {entry}(")),
+            "the fourth module has no {entry}"
+        );
+    }
+    for declaration in [
+        "const LIGHT: vec3<f32> = vec3<f32>(-0.36, 0.8, -0.48);",
+        "const AMBIENT: f32 = 0.3;",
+    ] {
+        assert!(
+            source.lines().any(|line| line == declaration),
+            "the source declares {declaration:?} on a line of its own"
+        );
+    }
+    // The transfer function's numbers and the form of its linear segments:
+    // the encoding multiplies by 12.92 and the decoding divides by it.
+    for number in ["0.0031308", "0.04045", "12.92", "1.055", "0.055", "2.4"] {
+        assert!(
+            source.contains(number),
+            "the source holds the transfer function's {number}"
+        );
+    }
+    for form in ["v * 12.92", "v / 12.92"] {
+        assert!(source.contains(form), "the linear segment is {form:?}");
     }
 }

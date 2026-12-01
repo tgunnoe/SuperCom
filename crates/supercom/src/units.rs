@@ -48,6 +48,14 @@ impl Meshes {
             .map(|mesh| (MARKER_COUNT + place, mesh))
     }
 
+    /// The resolved kinds with their index in the model set, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (usize, &UnitMesh)> {
+        self.meshes
+            .iter()
+            .enumerate()
+            .map(|(place, mesh)| (MARKER_COUNT + place, mesh))
+    }
+
     /// The set the renderer uploads once: the four markers, then one model
     /// per resolved kind in the order this set holds them.
     #[must_use]
@@ -71,12 +79,13 @@ impl Meshes {
 }
 
 /// The model of `mesh`: the stored positions, the stored normals, and the
-/// indices widened to 32 bits. Nothing else of the mesh is read: not its
-/// bones, their inverse matrices, the tangents, the binormals, or the
-/// texture coordinates.
+/// first texture coordinate pairs, and the indices widened to 32 bits. Nothing
+/// else of the mesh is read: not its bones, their inverse matrices, the
+/// tangents, the binormals, or the second coordinate pairs.
 #[must_use]
 pub fn model_of_mesh(mesh: &Mesh) -> Model {
     Model {
+        coordinates: mesh.vertices.iter().map(|v| v.uv0).collect(),
         positions: mesh.vertices.iter().map(|v| v.position).collect(),
         normals: mesh.vertices.iter().map(|v| v.normal).collect(),
         indices: mesh.indices.iter().map(|&i| u32::from(i)).collect(),
@@ -193,21 +202,33 @@ pub fn resolve_kind(
     build_kind(kind, &mesh, &blueprint)
 }
 
-/// Resolves every kind of `kinds` from the install at `install`.
+/// Mounts the install's archives, once, and resolves every kind of `kinds`
+/// from them, handing the mounted archives back for the rest of the run.
 ///
 /// # Errors
 /// [`RunError::UnitArchives`] when the archives do not mount, and
 /// [`RunError::UnitKind`] for the first kind that does not resolve.
-pub fn resolve_kinds(install: &Path, kinds: &[String]) -> Result<Meshes, RunError> {
+pub fn mount_kinds(install: &Path, kinds: &[String]) -> Result<(Meshes, Vfs), RunError> {
     let vfs = Vfs::from_install(install).map_err(|error| RunError::UnitArchives {
         reason: error.to_string(),
     })?;
     let read = |path: &str| vfs.read(path).map_err(|error| error.to_string());
-    kinds
+    let meshes = kinds
         .iter()
         .map(|kind| resolve_kind(kind, &read))
         .collect::<Result<Vec<_>, _>>()
-        .map(Meshes::new)
+        .map(Meshes::new)?;
+    Ok((meshes, vfs))
+}
+
+/// Resolves every kind of `kinds` from the install at `install`, dropping
+/// the archives.
+///
+/// # Errors
+/// As [`mount_kinds`].
+#[cfg(test)]
+pub fn resolve_kinds(install: &Path, kinds: &[String]) -> Result<Meshes, RunError> {
+    mount_kinds(install, kinds).map(|(meshes, _)| meshes)
 }
 
 #[cfg(test)]

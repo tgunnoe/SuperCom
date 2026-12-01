@@ -417,3 +417,36 @@ the head had not seen it when ratifying.
   binary depends on no loader or simulation crate no longer holds, since the
   replay run needs the simulation's crates. The two bullets above were written
   while that record was proposed and stand as written.
+- **Amended on 2026-11-27:** three clauses of the first slice changed when the
+  terrain gained its ground textures: REN-021's statement is scoped to a
+  terrain drawn by the fallback, one sentence of REN-022 (the water's colour is
+  told from the terrain's by its blue channel) is narrowed to the colours of
+  the height ramp, by the head's ruling of 2026-11-26, and REN-035's order
+  gains the map's textures after the window and before the upload. The record
+  is docs/adr/0018-textures-on-the-map.md.
+- **Changed on 2026-11-29:** REN-009, REN-014, and REN-036 now say that the
+  target stands on the drawn ground at the near end and not on the plane at the
+  map's highest point, that the eye keeps a world unit over the ground near it
+  with the near plane following, and that input moves a goal camera that the
+  drawn one glides to, a pan key being held and not stepped. The strategic view,
+  REN-010 to REN-013, REN-016, and REN-017 are as they were. The record is
+  docs/adr/0018-textures-on-the-map.md.
+- **Corrected on 2026-11-30:** the sentence above that calls the installed key
+  actions' fractions "the one readable fact about the original's zoom" is no
+  longer true, because the original's camera has been logged since: its own
+  numbers replace those fractions and this record's choices of the near end,
+  the pitch, and the lens. One wheel line multiplies the eye's distance by 2 to
+  the power -0.4, the near end, which docs/adr/0017-units-on-the-map.md set at
+  8 world units, is the distance at which the view is 5 world units wide at the
+  target, 3.92421, the pitch is 40 degrees there and straight down at the far
+  end, linear in the logarithm of the distance, and the lens is 65 degrees wide
+  on every screen where it was 45 degrees high. The clauses are REN-009,
+  REN-010, and REN-012, and REN-068 and REN-087 in the literal ends of their
+  tests, with the new clause REN-161 tested against a record of the logged
+  numbers. REN-016 and REN-017 stand as written.
+  With the horizontal field held, an extent wider than 5 world units is never
+  refused for its aspect ratio, because its width alone puts the far end past
+  the near end; a narrower one is still refused when its height times the
+  aspect ratio is also 5 or less. The record of the change is
+  docs/adr/0018-textures-on-the-map.md, in its section The camera as the
+  original was observed.

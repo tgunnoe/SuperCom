@@ -6,12 +6,18 @@
 
 use crate::error::RunError;
 use crate::frame::{FramePlan, Progress, Step, frame_plan};
-use crate::input::{Flow, Input, apply_input, key_input, wheel_input};
+use crate::ground::{Source, load};
+use crate::input::{Input, Key, cursor_pixel, key_input, wheel_input};
 use crate::interp::Kept;
+use crate::motion::{
+    CameraStep, Carried, Event, FrameInput, Image, KeyChange, anchor_after, apply_frame,
+    frame_outcome, glide, key_change, set_aspects,
+};
 use crate::pacing::{Pace, pace};
 use crate::prepare::Prepared;
 use crate::scene::scene_instances;
 use crate::stepping::{Verdict, may_step, summary_line, verdict};
+use crate::unit_textures::{notice, texture_units};
 use crate::units::Meshes;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
@@ -23,7 +29,7 @@ use supercom_render::wgpu::{
     CompositeAlphaMode, PresentMode, SurfaceColorSpace, SurfaceConfiguration, SurfaceTexture,
     TextureUsages, TextureView, TextureViewDescriptor,
 };
-use supercom_render::{Camera, Renderer, SurfaceRenderer, TerrainMesh, WaterPlane, grid_fits};
+use supercom_render::{Anchor, Camera, Renderer, SurfaceRenderer, TerrainMesh, WaterPlane};
 use supercom_scmap::Map;
 use supercom_sim::{Digest, Replay, State, commands_at};
 use winit::application::ApplicationHandler;
@@ -224,7 +230,10 @@ enum Acquired {
 struct Gfx {
     window: Arc<Window>,
     surface: SurfaceRenderer,
-    camera: Camera,
+    /// The camera the input moves.
+    goal: Camera,
+    /// The camera that is drawn, gliding to the goal.
+    drawn: Camera,
     mesh: TerrainMesh,
     configured: Option<(u32, u32)>,
     aspect_reported: bool,
@@ -281,9 +290,17 @@ impl Replaying {
 
 struct App {
     map: Map,
+    source: Option<Source>,
     progress: Progress,
     gfx: Option<Gfx>,
     shift: bool,
+    /// The cursor's pixel in the window, none until it moves into it and
+    /// after it leaves.
+    cursor: Option<[f32; 2]>,
+    /// What the cameras' next step takes: the clock, the inputs gathered, the
+    /// pan keys held, and the anchor.
+    carried: Carried,
+    epoch: Instant,
     outcome: Option<Result<Outcome, RunError>>,
     replay: Option<Replaying>,
 }
@@ -296,13 +313,18 @@ struct App {
 pub fn run(
     event_loop: EventLoop<()>,
     map: Map,
+    source: Source,
     frames: Option<NonZeroU32>,
 ) -> Result<Outcome, RunError> {
     let mut app = App {
         map,
+        source: Some(source),
         progress: Progress::new(frames),
         gfx: None,
         shift: false,
+        cursor: None,
+        carried: Carried::default(),
+        epoch: Instant::now(),
         outcome: None,
         replay: None,
     };
@@ -330,15 +352,20 @@ pub fn run_replay(
 ) -> Result<Outcome, RunError> {
     let Prepared {
         map,
+        vfs,
         replay,
         state,
         meshes,
     } = prepared;
     let mut app = App {
         map,
+        source: Some(Source::Mounted(vfs)),
         progress: Progress::new(frames),
         gfx: None,
         shift: false,
+        cursor: None,
+        carried: Carried::default(),
+        epoch: Instant::now(),
         outcome: None,
         replay: Some(Replaying {
             play: Play::new(state, replay, meshes),
@@ -362,9 +389,57 @@ fn set_scene(replaying: &Replaying, gfx: &mut Gfx) -> Result<(), RunError> {
         &state.world().units,
         replaying.play.meshes(),
         &gfx.mesh,
-        gfx.camera.distance(),
+        gfx.drawn.distance(),
     )?;
     gfx.surface.renderer.set_instances(&list)?;
+    Ok(())
+}
+
+/// A drawn frame's step of the cameras: the inputs and the held keys move the
+/// goal, and the drawn camera glides toward it.
+fn step_cameras(gfx: &mut Gfx, size: (u32, u32), step: &CameraStep, anchor: &mut Option<Anchor>) {
+    apply_frame(
+        &mut gfx.goal,
+        &gfx.drawn,
+        &gfx.mesh,
+        size,
+        FrameInput {
+            inputs: &step.inputs,
+            held: step.held,
+            seconds: step.seconds,
+        },
+        anchor,
+    );
+    glide(&mut gfx.drawn, &gfx.goal, &gfx.mesh, step.seconds);
+}
+
+/// Gives both cameras the new aspect ratio and configures the surface for a
+/// frame of `size`.
+fn configure_surface(gfx: &mut Gfx, size: (u32, u32), aspect: f32) -> Result<(), RunError> {
+    if let Err(error) = set_aspects(&mut gfx.goal, &mut gfx.drawn, &gfx.mesh, aspect)
+        && !gfx.aspect_reported
+    {
+        gfx.aspect_reported = true;
+        eprintln!("supercom: the camera keeps its aspect ratio: {error}");
+    }
+    let config = SurfaceConfiguration {
+        usage: TextureUsages::RENDER_ATTACHMENT,
+        format: gfx.surface.format,
+        color_space: SurfaceColorSpace::Auto,
+        width: size.0,
+        height: size.1,
+        present_mode: PresentMode::AutoVsync,
+        desired_maximum_frame_latency: 2,
+        alpha_mode: CompositeAlphaMode::Auto,
+        view_formats: Vec::new(),
+    };
+    let surface = &gfx.surface;
+    surface.renderer.guarded("surface configuration", || {
+        surface
+            .surface
+            .configure(surface.renderer.device(), &config);
+    })?;
+    gfx.configured = Some(size);
     Ok(())
 }
 
@@ -376,6 +451,7 @@ fn set_scene(replaying: &Replaying, gfx: &mut Gfx) -> Result<(), RunError> {
 fn build(
     event_loop: &ActiveEventLoop,
     map: &Map,
+    mut source: Source,
     meshes: Option<&Meshes>,
 ) -> Result<Gfx, RunError> {
     let attributes = Window::default_attributes()
@@ -398,23 +474,24 @@ fn build(
         surface.renderer.backend(),
         surface.format
     );
-    grid_fits(
-        map.heightmap.width,
-        map.heightmap.height,
-        surface.renderer.device().limits().max_buffer_size,
-    )?;
+    load(map, &mut source, &mut surface.renderer)?;
     let mesh = TerrainMesh::build(map)?;
     let water = WaterPlane::from_map(map);
     let size = window.inner_size();
-    let camera = Camera::for_mesh(&mesh, crate::frame::aspect((size.width, size.height)))?;
+    let goal = Camera::for_mesh(&mesh, crate::frame::aspect((size.width, size.height)))?;
     surface.renderer.upload(&mesh, water.as_ref())?;
     if let Some(meshes) = meshes {
         surface.renderer.upload_models(&meshes.model_set())?;
+        let outcome = texture_units(meshes, &mut |path| source.read(path), &mut surface.renderer);
+        if let Some(text) = notice(&outcome.decision.untextured) {
+            eprintln!("{text}");
+        }
     }
     Ok(Gfx {
         window,
         surface,
-        camera,
+        goal,
+        drawn: goal,
         mesh,
         configured: None,
         aspect_reported: false,
@@ -434,16 +511,6 @@ impl App {
         event_loop.exit();
     }
 
-    fn input(&mut self, event_loop: &ActiveEventLoop, input: Input) {
-        let Some(gfx) = self.gfx.as_mut() else {
-            return;
-        };
-        match apply_input(&mut gfx.camera, input) {
-            Flow::Close => self.finish(event_loop, Ok(Outcome::Closed)),
-            Flow::Continue => gfx.window.request_redraw(),
-        }
-    }
-
     /// Counts a frame that did not present, or ends the run after too many.
     fn stall(&mut self, event_loop: &ActiveEventLoop) {
         match self.progress.stalled() {
@@ -461,6 +528,12 @@ impl App {
         }
     }
 
+    /// Tells the cameras' carried state that this frame drew no image.
+    fn not_drawn(&mut self) {
+        let (carried, _) = frame_outcome(std::mem::take(&mut self.carried), Image::None, 0.0);
+        self.carried = carried;
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         let Some(gfx) = self.gfx.as_mut() else {
             return;
@@ -468,36 +541,11 @@ impl App {
         let inner = gfx.window.inner_size();
         let size = (inner.width, inner.height);
         let FramePlan::Draw { configure, aspect } = frame_plan(size, gfx.configured) else {
+            self.not_drawn();
             return;
         };
-        if configure {
-            if let Err(error) = gfx.camera.set_aspect(aspect)
-                && !gfx.aspect_reported
-            {
-                gfx.aspect_reported = true;
-                eprintln!("supercom: the camera keeps its aspect ratio: {error}");
-            }
-            let config = SurfaceConfiguration {
-                usage: TextureUsages::RENDER_ATTACHMENT,
-                format: gfx.surface.format,
-                color_space: SurfaceColorSpace::Auto,
-                width: size.0,
-                height: size.1,
-                present_mode: PresentMode::AutoVsync,
-                desired_maximum_frame_latency: 2,
-                alpha_mode: CompositeAlphaMode::Auto,
-                view_formats: Vec::new(),
-            };
-            let surface = &gfx.surface;
-            let done = surface.renderer.guarded("surface configuration", || {
-                surface
-                    .surface
-                    .configure(surface.renderer.device(), &config);
-            });
-            match done {
-                Ok(()) => gfx.configured = Some(size),
-                Err(error) => return self.finish(event_loop, Err(error.into())),
-            }
+        if configure && let Err(error) = configure_surface(gfx, size, aspect) {
+            return self.finish(event_loop, Err(error));
         }
         if let Some(replaying) = self.replay.as_mut()
             && let Err(error) = replaying.advance()
@@ -520,20 +568,34 @@ impl App {
             }
         });
         match acquired {
-            Err(error) => self.finish(event_loop, Err(error.into())),
-            Ok(Acquired::Occluded) => {}
-            Ok(Acquired::Retry) => self.stall(event_loop),
+            Err(error) => {
+                self.not_drawn();
+                self.finish(event_loop, Err(error.into()));
+            }
+            Ok(Acquired::Occluded) => self.not_drawn(),
+            Ok(Acquired::Retry) => {
+                self.not_drawn();
+                self.stall(event_loop);
+            }
             Ok(Acquired::Reconfigure) => {
                 gfx.configured = None;
+                self.not_drawn();
                 self.stall(event_loop);
             }
             Ok(Acquired::Frame(frame, view)) => {
+                let now = self.epoch.elapsed().as_secs_f64();
+                let (carried, step) =
+                    frame_outcome(std::mem::take(&mut self.carried), Image::Drawn, now);
+                self.carried = carried;
+                if let Some(step) = step {
+                    step_cameras(gfx, size, &step, &mut self.carried.anchor);
+                }
                 if let Some(replaying) = &self.replay
                     && let Err(error) = set_scene(replaying, gfx)
                 {
                     return self.finish(event_loop, Err(error));
                 }
-                let drawn = gfx.surface.renderer.draw(&gfx.camera, &view, size);
+                let drawn = gfx.surface.renderer.draw(&gfx.drawn, &view, size);
                 let surface = &gfx.surface;
                 let shown = drawn.and_then(|()| {
                     surface
@@ -560,9 +622,13 @@ impl ApplicationHandler for App {
         if self.gfx.is_some() {
             return;
         }
+        let Some(source) = self.source.take() else {
+            return;
+        };
         match build(
             event_loop,
             &self.map,
+            source,
             self.replay
                 .as_ref()
                 .map(|replaying| replaying.play.meshes()),
@@ -581,7 +647,16 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => self.finish(event_loop, Ok(Outcome::Closed)),
-            WindowEvent::Resized(_) | WindowEvent::Occluded(false) => {
+            WindowEvent::Resized(size) => {
+                self.carried.anchor = anchor_after(
+                    self.carried.anchor,
+                    Event::Resized((size.width, size.height)),
+                );
+                if let Some(gfx) = &self.gfx {
+                    gfx.window.request_redraw();
+                }
+            }
+            WindowEvent::Occluded(false) => {
                 if let Some(gfx) = &self.gfx {
                     gfx.window.request_redraw();
                 }
@@ -589,14 +664,43 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.shift = modifiers.state().shift_key();
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                self.input(event_loop, wheel_input(delta, self.shift));
+            WindowEvent::CursorMoved { position, .. } => {
+                let pixel = cursor_pixel(position);
+                self.cursor = Some(pixel);
+                self.carried.anchor = anchor_after(self.carried.anchor, Event::CursorMoved(pixel));
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = None;
+                self.carried.anchor = anchor_after(self.carried.anchor, Event::CursorLeft);
+            }
+            WindowEvent::Focused(false) => {
+                self.carried.held = self.carried.held.after(KeyChange::FocusLost);
+                self.carried.anchor = anchor_after(self.carried.anchor, Event::FocusLost);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.carried
+                    .pending
+                    .push(wheel_input(delta, self.shift, self.cursor));
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let pressed = event.state == ElementState::Pressed;
                 if let PhysicalKey::Code(code) = event.physical_key
-                    && let Some(input) = key_input(code)
+                    && let Some(key) = key_input(code)
                 {
-                    self.input(event_loop, input);
+                    match key {
+                        Key::Pan(direction) => {
+                            self.carried.held = self.carried.held.after(key_change(
+                                event.state,
+                                event.repeat,
+                                direction,
+                            ));
+                        }
+                        Key::Strategic if pressed && !event.repeat => {
+                            self.carried.pending.push(Input::Strategic);
+                        }
+                        Key::Close if pressed => self.finish(event_loop, Ok(Outcome::Closed)),
+                        Key::Strategic | Key::Close => {}
+                    }
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(event_loop),

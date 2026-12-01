@@ -1,0 +1,25 @@
+# One observation of the original's buildings, for REN-080 (docs/specs/render.md): which way
+# structures face, and the side of the commander's arm. Reported by the observer below on
+# 2026-11-23; no game data is copied. The buildings and the factory are from memory, and the
+# commander's arm is from looking at the original game and screenshots. No numbers were taken,
+# so no clause is tested against this record; REN-080 cites it for the buildings' facing.
+[provenance]
+build     = "not stated by the observer"
+date      = "2026-11-23"
+observer  = "Taylor Gunnoe"
+platform  = "not stated by the observer"
+procedure = "from memory for the buildings and the factory; for the commander's arm, after looking at the original game and screenshots"
+
+[observations]
+buildings_face_south              = true
+vehicle_factory_faces_south       = true
+vehicles_exit_from_the_south_side = true
+words                             = "the buildings always face south. a vehicle factory faces south and vehicles exit from there. the UEF commander on the test replay has all the upgrades, but the long cannon arm seems to be on the correct side, after looking at the original game and screenshots"
+
+[look_2026_11_29]
+build                    = "Supreme Commander: Forged Alliance, Steam build 2845"
+build_and_platform_basis = "the build and platform are those of tools/spec_eval/sim/observed/SIM-087.toml, resting on the head's 'yes' to the question whether the setup was October's"
+date                     = "2026-11-29"
+maps_compared            = "not stated by the observer"
+platform                 = "Linux, Proton 11.0-100"
+structures_words         = "turrets face south, not sure how to check the labs for you"

@@ -2,6 +2,100 @@
 
 use std::fmt;
 
+/// Which terrain texture a refusal names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextureItem {
+    /// The layer of this slot, 0 to 9.
+    Layer(usize),
+    /// The mask of this index, 0 for the first and 1 for the second.
+    Mask(usize),
+    /// The colour texture of the model of this index in the uploaded set.
+    ModelColour(usize),
+    /// The second texture of the model of this index in the uploaded set.
+    ModelSecond(usize),
+}
+
+impl fmt::Display for TextureItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Layer(slot) => write!(f, "layer {slot}"),
+            Self::Mask(at) => write!(f, "mask {}", at + 1),
+            Self::ModelColour(model) => write!(f, "model {model} colour texture"),
+            Self::ModelSecond(model) => write!(f, "model {model} second texture"),
+        }
+    }
+}
+
+/// What is wrong with a terrain texture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextureFault {
+    /// The texture holds no level.
+    NoLevels,
+    /// A level whose width or height is zero.
+    ZeroSide {
+        /// The level's index.
+        level: usize,
+    },
+    /// A level's side is above the device's largest 2D texture side.
+    Oversize {
+        /// The level's index.
+        level: usize,
+        /// The larger side.
+        side: u32,
+        /// The device's limit.
+        limit: u32,
+    },
+    /// A level's byte count is not width times height times 4.
+    Bytes {
+        /// The level's index.
+        level: usize,
+        /// The count the sides require.
+        expected: u64,
+        /// The count the level holds.
+        found: usize,
+    },
+    /// A level is not the previous one halved, rounding down and never
+    /// below 1.
+    Chain {
+        /// The level's index.
+        level: usize,
+    },
+    /// A scale that is not finite and positive.
+    Scale {
+        /// The scale as given.
+        scale: f32,
+    },
+    /// The program reads this mask and none was given.
+    Missing,
+}
+
+impl fmt::Display for TextureFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoLevels => write!(f, "holds no level"),
+            Self::ZeroSide { level } => write!(f, "level {level} has a zero side"),
+            Self::Oversize { level, side, limit } => write!(
+                f,
+                "level {level} has a side of {side}, over the device's {limit}"
+            ),
+            Self::Bytes {
+                level,
+                expected,
+                found,
+            } => write!(
+                f,
+                "level {level} holds {found} bytes, its sides need {expected}"
+            ),
+            Self::Chain { level } => write!(
+                f,
+                "level {level} is not the one before it halved, rounding down and never below 1"
+            ),
+            Self::Scale { scale } => write!(f, "scale {scale} is not finite and positive"),
+            Self::Missing => write!(f, "is read by the program and was not given"),
+        }
+    }
+}
+
 /// Why a mesh or a camera could not be built, or why the GPU side could not
 /// draw. GPU-side causes carry wgpu's own text as a `String`, because wgpu's
 /// error types are neither `Clone` nor `PartialEq`.
@@ -150,6 +244,44 @@ pub enum Error {
         /// The offending vertex.
         vertex: usize,
     },
+    /// A model holds coordinate pairs of a count other than its vertices'.
+    ModelCoordinateCount {
+        /// The model's index in the set.
+        model: usize,
+        /// Vertices the model holds.
+        vertices: usize,
+        /// Coordinate pairs the model holds.
+        coordinates: usize,
+    },
+    /// A model's coordinate pair is not finite.
+    ModelCoordinateNonFinite {
+        /// The model's index in the set.
+        model: usize,
+        /// The offending vertex.
+        vertex: usize,
+    },
+    /// A model's coordinate buffer would exceed the device's maximum buffer
+    /// size.
+    ModelCoordinatesTooLarge {
+        /// Coordinate pairs the model holds.
+        coordinates: usize,
+        /// The size in bytes the buffer would need.
+        bytes: u64,
+        /// The device's maximum buffer size in bytes.
+        limit: u64,
+    },
+    /// Textures were given to an index the uploaded set does not hold.
+    ModelTextureIndex {
+        /// The index given.
+        model: usize,
+        /// Models the set holds.
+        models: usize,
+    },
+    /// Textures were given to a model that holds no coordinate pairs.
+    ModelWithoutCoordinates {
+        /// The model's index in the set.
+        model: usize,
+    },
     /// A buffer a model needs would exceed the device's maximum buffer
     /// size.
     ModelTooLarge {
@@ -183,6 +315,12 @@ pub enum Error {
         /// The instance's position in the list.
         instance: usize,
     },
+    /// An instance's dimming factor is not finite, or is not above 0 and at
+    /// most 1.
+    InstanceDimming {
+        /// The instance's position in the list.
+        instance: usize,
+    },
     /// An instance list's buffer would exceed the device's maximum buffer
     /// size.
     InstancesTooLarge {
@@ -198,6 +336,21 @@ pub enum Error {
     BadPlacement {
         /// Which input: `"scale"`, `"heading"`, `"yaw"`, or `"position"`.
         what: &'static str,
+    },
+    /// A terrain texture or mask is refused.
+    Texture {
+        /// Which texture.
+        item: TextureItem,
+        /// What is wrong with it.
+        fault: TextureFault,
+    },
+    /// The textured terrain's pass binds more sampled textures than the
+    /// device allows a shader stage.
+    TextureBinding {
+        /// Sampled textures the pass binds.
+        needed: u32,
+        /// The device's limit.
+        limit: u32,
     },
     /// wgpu reported a validation or out-of-memory error while the
     /// renderer created resources or recorded a frame.
@@ -275,12 +428,19 @@ impl fmt::Display for Error {
             | Self::ModelIndexRange { .. }
             | Self::ModelNonFinite { .. }
             | Self::ModelShortNormal { .. }
+            | Self::ModelCoordinateCount { .. }
+            | Self::ModelCoordinateNonFinite { .. }
+            | Self::ModelCoordinatesTooLarge { .. }
+            | Self::ModelTextureIndex { .. }
+            | Self::ModelWithoutCoordinates { .. }
             | Self::ModelTooLarge { .. }
             | Self::InstanceModel { .. }
             | Self::InstanceTransform { .. }
             | Self::InstanceColor { .. }
+            | Self::InstanceDimming { .. }
             | Self::InstancesTooLarge { .. }
             | Self::BadPlacement { .. } => self.fmt_model(f),
+            Self::Texture { .. } | Self::TextureBinding { .. } => self.fmt_texture(f),
             Self::Gpu { during, reason } => {
                 write!(f, "wgpu reported an error during {during}: {reason}")
             }
@@ -359,6 +519,10 @@ impl Error {
                 f,
                 "instance {instance} has a colour channel that is not finite or is outside 0 to 1"
             ),
+            Self::InstanceDimming { instance } => write!(
+                f,
+                "instance {instance} has a dimming factor that is not finite or is not above 0 and at most 1"
+            ),
             Self::InstancesTooLarge {
                 count,
                 bytes,
@@ -373,6 +537,61 @@ impl Error {
                     "the placement's {what} is not finite or, for a scale, not positive"
                 )
             }
+            other => other.fmt_pairs(f),
+        }
+    }
+
+    /// The text of the errors a texture's refusal raises.
+    fn fmt_texture(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Texture { item, fault } => match item {
+                TextureItem::Layer(_) | TextureItem::Mask(_) => {
+                    write!(f, "terrain {item} {fault}")
+                }
+                TextureItem::ModelColour(_) | TextureItem::ModelSecond(_) => {
+                    write!(f, "{item} {fault}")
+                }
+            },
+            Self::TextureBinding { needed, limit } => write!(
+                f,
+                "the textured pass binds {needed} sampled textures, over the device's {limit}"
+            ),
+            other => write!(f, "{other:?}"),
+        }
+    }
+
+    /// The text of the errors the coordinate pairs and the models' textures
+    /// raise.
+    fn fmt_pairs(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ModelCoordinateCount {
+                model,
+                vertices,
+                coordinates,
+            } => write!(
+                f,
+                "model {model} holds {vertices} vertices and {coordinates} coordinate pairs; the pairs must be none or one for each vertex"
+            ),
+            Self::ModelCoordinateNonFinite { model, vertex } => write!(
+                f,
+                "model {model} has a coordinate pair that is not finite at vertex {vertex}"
+            ),
+            Self::ModelCoordinatesTooLarge {
+                coordinates,
+                bytes,
+                limit,
+            } => write!(
+                f,
+                "{coordinates} coordinate pairs need a buffer of {bytes} bytes, over the device's {limit}"
+            ),
+            Self::ModelTextureIndex { model, models } => write!(
+                f,
+                "textures were given to model {model}, but the set holds {models}"
+            ),
+            Self::ModelWithoutCoordinates { model } => write!(
+                f,
+                "textures were given to model {model}, which holds no coordinate pairs"
+            ),
             other => write!(f, "{other:?}"),
         }
     }

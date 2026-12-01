@@ -376,3 +376,26 @@ REN-056); this record is the source each names.
   frame can be counted as held back at the very end of a recording with nothing
   held), and 92 (the windowed tests wait on each other in one compositor) of
   https://github.com/tgunnoe/SuperCom.
+
+## After ratification
+
+- **Extended on 2026-11-27:** the binary now also depends on supercom-dds, the
+  texture decoder, because it decodes the map's ground textures and masks and
+  hands the renderer plain pixel buffers (docs/adr/0018-textures-on-the-map.md).
+- **Extended on 2026-11-29:** a model may now also carry texture coordinate
+  pairs, one for each vertex, in a buffer of their own, and two textures given
+  to it after the set is uploaded; the statement that a model is plain
+  positions, normals, and indices otherwise stands, and an instance is
+  unchanged (docs/adr/0018-textures-on-the-map.md).
+- **Changed on 2026-11-29:** REN-080 and the sentence of docs/specs/render.md
+  on facing now say that a unit drawn as its mesh whose kind holds STRUCTURE is
+  placed facing south, whatever heading the simulation holds, in place of the
+  heading alone; every other mesh and every marker is placed as before. The
+  record is docs/adr/0018-textures-on-the-map.md.
+- **Changed on 2026-11-29:** REN-045 and REN-046 now say that an instance also
+  holds its dimming factor, one more 32-bit float, so an instance is 80 bytes
+  where it was 76, and that setting the list refuses a factor that is not
+  finite or not above 0 and at most 1, and REN-158 states the factor the binary
+  hands each instance; the head chose this form over a second list of
+  factors. Every other statement about an instance stands, and the record is
+  docs/adr/0018-textures-on-the-map.md.

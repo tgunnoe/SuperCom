@@ -45,6 +45,9 @@ fn ramp_mesh() -> TerrainMesh {
         },
         strata: Vec::new(),
         water: None,
+        terrain_program: String::new(),
+        low_mask: Vec::new(),
+        high_mask: Vec::new(),
     };
     TerrainMesh::build(&map).expect("the ramp builds")
 }
@@ -223,14 +226,63 @@ fn supercom_scene_colours_and_dimming() {
     );
 }
 
+/// Every instance carries the factor its colour was dimmed by: 0.4 plus
+/// 0.6 times the build progress for an unfinished entity, as marker and as
+/// mesh, and 1 for a complete one, an unknown kind, and a projectile.
+#[test]
+fn supercom_every_instance_carries_the_factor_its_colour_was_dimmed_by() {
+    let kinds = kinds();
+    let mut state = state_of(&kinds);
+    let half = state.spawn(Army(1), "mobile1", pos(10.0, 0.0, 10.0), hundred());
+    let start = state.spawn(Army(2), "static1", pos(20.0, 0.0, 10.0), hundred());
+    let finished = state.spawn(Army(1), "mobile1", pos(30.0, 0.0, 10.0), hundred());
+    let ghost = state.spawn(Army(1), "unknown", pos(40.0, 0.0, 10.0), hundred());
+    for (id, built) in [(half, 5), (start, 0)] {
+        if let Some(entity) = state.entities.get_mut(&id) {
+            entity.complete = false;
+            entity.built = Q::from_num(built);
+        }
+    }
+    state.projectiles.insert(
+        ProjectileId(1),
+        Projectile {
+            id: ProjectileId(1),
+            army: Army(1),
+            source: finished,
+            kind: None,
+            pos: pos(20.0, 30.0, 40.0),
+            vel: [0.0; 3],
+            target: None,
+            aim: pos(0.0, 0.0, 0.0),
+            damage: Q::ZERO,
+            damage_radius: 0.0,
+            damage_type: String::new(),
+            lifetime: None,
+        },
+    );
+    assert!(state.entities.contains_key(&ghost));
+    let markers =
+        instances(&state, &Kept::default(), 0.0, &kinds, &ramp_mesh(), 8.0).unwrap_or_default();
+    // Close up the two mobile kinds draw as meshes, the static one as its
+    // marker.
+    let meshes = drawn(&state, &kinds, 8.0);
+    for (what, list) in [("markers", markers), ("meshes", meshes)] {
+        let factors: Vec<f32> = list.iter().map(|i| i.dimming).collect();
+        assert_eq!(factors.len(), 5, "{what}");
+        for (factor, want) in factors.iter().zip([0.7, 0.4, 1.0, 1.0, 1.0]) {
+            assert!(close(*factor, want), "{what}: {factors:?}");
+        }
+    }
+}
+
 /// A marker is the larger of the unit's size and a share of the distance,
 /// at both ends of the zoom range.
 #[test]
 fn supercom_marker_size_cases() {
-    assert!(close(marker_size(1.0, 8.0), 1.0));
-    assert!(close(marker_size(2.0, 8.0), 2.0));
-    assert!(close(marker_size(1.0, 309.02), 6.1804));
-    assert!(close(marker_size(8.0, 309.02), 8.0));
+    assert!(close(marker_size(1.0, 3.924_21), 1.0));
+    assert!(close(marker_size(2.0, 3.924_21), 2.0));
+    assert!(close(marker_size(1.0, 200.920), 4.0184));
+    assert!(close(marker_size(8.0, 200.920), 8.0));
     assert!(close(marker_size(1.0, 40.0), 1.0));
     assert!(close(marker_size(1.0, 100.0), 2.0));
 
@@ -551,6 +603,7 @@ fn supercom_scene_interpolates_a_projectile_by_its_id() {
 
 fn small_model(lowest: f32) -> Model {
     Model {
+        coordinates: Vec::new(),
         positions: vec![[0.0, lowest, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
         normals: vec![[0.0, 1.0, 0.0]; 3],
         indices: vec![0, 1, 2],
@@ -607,11 +660,11 @@ fn supercom_mesh_or_marker_rule_cases() {
         (0.0, -1.0, false),
         (0.0, f32::NAN, false),
         (51.0, 1.0, false),
-        (309.02, 1.0, false),
+        (200.920, 1.0, false),
         (8.0, 3.0, true),
         (149.0, 3.0, true),
         (151.0, 3.0, false),
-        (309.02, 8.0, true),
+        (200.920, 8.0, true),
         (f32::NAN, 1.0, false),
         (f32::INFINITY, 1.0, false),
         (8.0, 0.0, false),
@@ -631,7 +684,7 @@ fn supercom_mesh_or_marker_rule_cases() {
     state.spawn(Army(1), "mobile1", pos(8.0, 0.0, 8.0), hundred());
     state.spawn(Army(2), "commander1", pos(32.0, 0.0, 32.0), hundred());
     state.spawn(Army(3), "static1", pos(48.0, 0.0, 16.0), hundred());
-    for distance in [8.0, 20.0, 49.0, 51.0, 120.0, 151.0, 309.02] {
+    for distance in [8.0, 20.0, 49.0, 51.0, 120.0, 151.0, 200.920] {
         let list = drawn(&state, &kinds, distance);
         assert_eq!(list.len(), 3, "one instance per unit at {distance}");
         for instance in &list {
@@ -757,7 +810,7 @@ fn supercom_scene_draws_meshes_and_markers() {
         near[1].transform
     );
 
-    let far = drawn(&state, &kinds, 309.02);
+    let far = drawn(&state, &kinds, 200.920);
     let shapes: Vec<(usize, Style)> = far.iter().map(|i| (i.model, i.style)).collect();
     assert_eq!(
         shapes,
@@ -953,10 +1006,12 @@ fn lights_around(
 }
 
 /// Whole path at the near end of the zoom: over the first commander of the
-/// committed log's start state, the frame shows its mesh lit in its army's
-/// colour: pixels of that colour times a light that varies across the mesh
-/// from the ambient share to full; the same frame with the commander drawn
-/// flat, or not at all, or in the other army's colour, shows no such thing.
+/// committed log's start state, after the unit textures' step has textured
+/// all five kinds with no notice, the commander's window differs, by more
+/// than 2 in 255 in some channel, from the untextured, flat, and removed
+/// frames at at least 900 pixels and from the other army's colour at 100 to
+/// 400, and holds at least 150 pixels of the army's colour times a light
+/// (REN-090).
 #[test]
 fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() {
     use crate::prepare::prepare_replay;
@@ -986,9 +1041,9 @@ fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() 
 
     let terrain = TerrainMesh::build(&prepared.map).expect("the map builds");
     let mut camera = Camera::for_mesh(&terrain, 1.0).expect("the camera");
-    camera.zoom(-10_000.0, ZoomSpeed::Fast);
+    camera.zoom(&terrain, -10_000.0, ZoomSpeed::Fast);
     assert!(
-        close(camera.distance(), 8.0),
+        close(camera.distance(), 3.924_21),
         "the near end: {}",
         camera.distance()
     );
@@ -1017,11 +1072,12 @@ fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() 
     let drop = camera.target()[1] - commander[1];
     let target = camera.target();
     camera.pan(
+        &terrain,
         commander[0] - target[0],
         commander[2] - target[2] + drop / camera.pitch().tan(),
     );
 
-    let size = 512;
+    let size = 384;
     let water = WaterPlane::from_map(&prepared.map);
     let mut renderer = made.expect("the renderer is built on the adapter found");
     renderer
@@ -1041,68 +1097,83 @@ fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() 
         centre,
         colour: army_colour(Army(1)),
     };
-    assert_lit_in_army_colour(&mut renderer, &camera, &list, &probe);
+    let before = probe.pixels(&mut renderer, &camera, &list);
+    let mut read = |path: &str| prepared.vfs.read(path).map_err(|error| error.to_string());
+    let outcome = crate::unit_textures::texture_units(&prepared.meshes, &mut read, &mut renderer);
+    assert_eq!(
+        outcome.decision.untextured,
+        [],
+        "all five kinds are textured"
+    );
+    assert_eq!(outcome.decision.textured.len(), 5);
+    assert_textured_commander(&mut renderer, &camera, &list, &probe, &before);
 }
 
-/// The assertions on the close-zoom frame: the commander is lit, and the
-/// controls (flat, absent, recoloured) show what the detector would miss.
-fn assert_lit_in_army_colour(
+/// The window around the commander, in pixels, of a frame.
+const HALF: u32 = 48;
+
+/// How many pixels of two windows differ by more than 2 in 255 in some
+/// channel.
+fn differing(a: &[[u8; 3]], b: &[[u8; 3]]) -> usize {
+    assert_eq!(a.len(), b.len(), "windows of one size");
+    a.iter()
+        .zip(b)
+        .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 2))
+        .count()
+}
+
+/// The assertions on the close-zoom frame of a textured commander: its pixels
+/// differ from the untextured frame's (`before`), from the frame without it,
+/// from the flat one, and, where the army's colour is laid in, from the
+/// other army's; and army-coloured pixels are still there.
+fn assert_textured_commander(
     renderer: &mut supercom_render::Renderer,
     camera: &Camera,
     list: &[Instance],
     probe: &Probe,
+    before: &[[u8; 3]],
 ) {
-    let lights = probe.lights(renderer, camera, list);
-    assert!(
-        lights.len() >= 150,
-        "the commander's pixels in its army's colour: {} near {:?}",
-        lights.len(),
-        probe.centre
-    );
-    let (low, high) = lights
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), l| {
-            (lo.min(*l), hi.max(*l))
-        });
-    assert!(low >= 0.28, "no pixel darker than the ambient share: {low}");
-    assert!(
-        high - low >= 0.15,
-        "the light varies across the mesh: {low} to {high}"
-    );
-    assert!(
-        lights.iter().filter(|l| **l < 0.95).count() >= 100,
-        "shaded pixels, not a flat colour"
-    );
-    let other = Probe {
-        colour: army_colour(Army(2)),
-        ..*probe
-    };
-    let strangers = other.lights(renderer, camera, list);
-    assert!(
-        strangers.len() * 20 < lights.len(),
-        "the other army's colour: {}",
-        strangers.len()
-    );
-
-    // The controls: flat, absent, and in the other army's colour.
+    let textured = probe.pixels(renderer, camera, list);
     let mut flat = list.to_vec();
     flat[0].style = Style::Flat;
-    let flat_lights = probe.lights(renderer, camera, &flat);
-    assert!(
-        flat_lights.iter().filter(|l| **l < 0.95).count() < 20,
-        "a flat commander has no shading: {}",
-        flat_lights.len()
+    let flat = probe.pixels(renderer, camera, &flat);
+    let absent = probe.pixels(renderer, camera, &list[1..]);
+    let mut other = list.to_vec();
+    other[0].color = army_colour(Army(2));
+    let other = probe.pixels(renderer, camera, &other);
+    let army = probe.lights(renderer, camera, list);
+    let (vs_untextured, vs_flat, vs_absent, vs_other) = (
+        differing(&textured, before),
+        differing(&textured, &flat),
+        differing(&textured, &absent),
+        differing(&textured, &other),
     );
-    let absent = probe.lights(renderer, camera, &list[1..]);
-    assert!(
-        absent.len() < 20,
-        "no commander, no pixels: {}",
-        absent.len()
+    println!(
+        "TEXTURED_COMMANDER untextured {vs_untextured} flat {vs_flat} absent {vs_absent} other {vs_other} army-lights {}",
+        army.len()
     );
-    let mut recoloured = list.to_vec();
-    recoloured[0].color = army_colour(Army(2));
-    let wrong = probe.lights(renderer, camera, &recoloured);
-    assert!(wrong.len() < 20, "the other army's colour: {}", wrong.len());
+    // Measured at 4,423, 4,425, 4,423, and 289 of the window's 9,216 pixels,
+    // with 3,966 army-coloured ones; llvmpipe gives 4,423, 4,425, 4,423, and
+    // 281, with 3,963.
+    for (name, count) in [
+        ("untextured", vs_untextured),
+        ("flat", vs_flat),
+        ("absent", vs_absent),
+    ] {
+        assert!(
+            count >= 900,
+            "the textured commander differs from the {name} frame at {count} pixels"
+        );
+    }
+    assert!(
+        (100..=400).contains(&vs_other),
+        "the army's colour is laid in at some pixels only: {vs_other}"
+    );
+    assert!(
+        army.len() >= 150,
+        "pixels of the army's colour times a light: {}",
+        army.len()
+    );
 }
 
 /// What a frame is read for: the target's size, the pixel the commander is
@@ -1115,6 +1186,29 @@ struct Probe {
 }
 
 impl Probe {
+    /// Draws `instances` and returns the pixels of the window around the
+    /// expected pixel, row by row.
+    fn pixels(
+        &self,
+        renderer: &mut supercom_render::Renderer,
+        camera: &Camera,
+        instances: &[Instance],
+    ) -> Vec<[u8; 3]> {
+        renderer
+            .set_instances(instances)
+            .expect("the list is accepted");
+        let frame = draw_square(renderer, camera, self.size);
+        let (x, y) = self.centre;
+        let mut window = Vec::new();
+        for row in y.saturating_sub(HALF)..(y + HALF).min(self.size) {
+            for column in x.saturating_sub(HALF)..(x + HALF).min(self.size) {
+                let index = usize::try_from(row * self.size + column).unwrap_or(0);
+                window.push(frame[index]);
+            }
+        }
+        window
+    }
+
     /// Draws `instances` and returns the lights of the pixels around the
     /// expected pixel that read as the colour times a light.
     fn lights(
@@ -1129,4 +1223,221 @@ impl Probe {
         let pixels = draw_square(renderer, camera, self.size);
         lights_around(&pixels, self.size, self.centre, 48, self.colour)
     }
+}
+
+/// The committed log's map at the near end over its median ground: with
+/// no ground within the eye's distance rising to the eye, the eye stands
+/// 3.92421 world units along the view from the ground under the screen's
+/// centre, where the camera of the base stood 36.4 from it (REN-145).
+#[test]
+fn conformance_installed_near_end_eye_stands_the_near_distance_along_the_view() {
+    use crate::prepare::prepare_replay;
+    use supercom_render::ZoomSpeed;
+
+    let Some(fa) = supercom_testkit::require_game() else {
+        return;
+    };
+    let scratch = crate::testing::Scratch::new("near-ground");
+    let prepared = prepare_replay(
+        Some(&fa),
+        &crate::testing::committed_log(),
+        scratch.cache_vars(),
+    );
+    assert!(prepared.is_ok(), "{:?}", prepared.as_ref().err());
+    let Ok(prepared) = prepared else { return };
+    let terrain = TerrainMesh::build(&prepared.map).expect("the map builds");
+
+    let mut sorted: Vec<f32> = terrain.positions.iter().map(|p| p[1]).collect();
+    sorted.sort_by(f32::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    // Walk the vertices in row order for the first at the median elevation
+    // whose neighbourhood of 12 cells every way lies within 0.15 of it, so
+    // that nothing near the eye rises to it and the surface under the view
+    // is the median plane.
+    let stride = usize::try_from(terrain.columns + 1).expect("the stride fits");
+    let (columns, rows) = (
+        usize::try_from(terrain.columns).expect("columns fit"),
+        usize::try_from(terrain.rows).expect("rows fit"),
+    );
+    let reach = 12;
+    let mut found = None;
+    'walk: for j in reach..rows.saturating_sub(reach) {
+        for i in reach..columns.saturating_sub(reach) {
+            if (terrain.positions[j * stride + i][1] - median).abs() > 1e-6 {
+                continue;
+            }
+            let calm = (j - reach..=j + reach).all(|row| {
+                (i - reach..=i + reach).all(|column| {
+                    (terrain.positions[row * stride + column][1] - median).abs() <= 0.15
+                })
+            });
+            if calm {
+                found = Some(terrain.positions[j * stride + i]);
+                break 'walk;
+            }
+        }
+    }
+    assert!(found.is_some(), "the map has a calm place at the median");
+    let place = found.unwrap_or([0.0; 3]);
+
+    let mut camera = Camera::for_mesh(&terrain, 16.0 / 9.0).expect("the camera");
+    camera.zoom(&terrain, -10_000.0, ZoomSpeed::Fast);
+    let target = camera.target();
+    camera.pan(&terrain, place[0] - target[0], place[2] - target[2]);
+    let eye = camera.eye();
+    let hit = camera.cursor_ground(&terrain, [640.0, 360.0], (1280, 720));
+    assert!(hit.is_some(), "the screen's centre meets the ground");
+    let hit = hit.unwrap_or([0.0; 3]);
+    let along =
+        ((eye[0] - hit[0]).powi(2) + (eye[1] - hit[1]).powi(2) + (eye[2] - hit[2]).powi(2)).sqrt();
+    assert!(
+        (along - 3.924_21).abs() <= 0.25,
+        "the eye stands {along} along the view from the ground, not 3.92421 (target {:?})",
+        camera.target()
+    );
+    assert!(
+        (eye[1] - camera.target()[1] - 2.522_44).abs() <= 1e-3,
+        "the eye is 3.92421 sin 40 over the target"
+    );
+}
+
+/// A kind of `motion` holding the categories `categories`.
+fn kind_with(id: &str, motion: MotionType, categories: &[&str]) -> (String, UnitKind) {
+    let mut kind = UnitKind {
+        id: id.to_owned(),
+        motion,
+        footprint: Some((2, 2)),
+        build_time: Some(Q::from_num(10)),
+        ..UnitKind::default()
+    };
+    kind.categories
+        .extend(categories.iter().map(|c| (*c).to_owned()));
+    (id.to_owned(), kind)
+}
+
+/// A unit drawn as its mesh whose kind holds STRUCTURE is placed as a quarter
+/// turn says, its mesh's +z along (0, 0, 1) times the scale, whatever the
+/// heading the simulation holds, the one installed kind that moves and holds
+/// it included; a kind with no motion and no STRUCTURE, and a moving kind, are
+/// placed at their headings; a structure's marker keeps its heading (REN-156).
+#[test]
+fn supercom_structures_face_south_whatever_their_heading() {
+    let kinds = BTreeMap::from([
+        kind_with("drone", MotionType::None, &[]),
+        kind_with("mover", MotionType::Land, &["MOBILE"]),
+        kind_with("strider", MotionType::Land, &["STRUCTURE"]),
+        kind_with("wall", MotionType::None, &["STRUCTURE", "DEFENSE"]),
+    ]);
+    let mesh = |kind: &str| UnitMesh {
+        kind: kind.to_owned(),
+        scale: 0.5,
+        model: small_model(0.0),
+    };
+    let meshes = Meshes::new(vec![
+        mesh("drone"),
+        mesh("mover"),
+        mesh("strider"),
+        mesh("wall"),
+    ]);
+    let terrain = ramp_mesh();
+    let list_at = |heading: f64, distance: f32| {
+        let mut state = state_of(&kinds);
+        for (n, id) in ["drone", "mover", "strider", "wall"]
+            .into_iter()
+            .enumerate()
+        {
+            let at = pos(
+                8.0 + 8.0 * f64::from(u8::try_from(n).unwrap_or(0)),
+                0.0,
+                8.0,
+            );
+            let unit = state.spawn(Army(1), id, at, hundred());
+            if let Some(entity) = state.entities.get_mut(&unit) {
+                entity.heading = heading;
+            }
+        }
+        let list = scene_instances(
+            &state,
+            &Kept::default(),
+            0.0,
+            &kinds,
+            &meshes,
+            &terrain,
+            distance,
+        );
+        assert!(list.is_ok(), "{:?}", list.as_ref().err());
+        list.unwrap_or_default()
+    };
+    // The third column of a placement is where the model's +z goes.
+    let forward = |instance: &Instance| {
+        let column = instance.transform[2];
+        [column[0], column[1], column[2]]
+    };
+    for h in [0.0_f32, 1.0, -2.5] {
+        let heading = f64::from(h);
+        let list = list_at(heading, 8.0);
+        assert_eq!(list.len(), 4);
+        // Sorted by id: drone, mover, strider, wall.
+        let along_heading = [0.5 * h.cos(), 0.0, 0.5 * h.sin()];
+        for (n, want) in [
+            (0, along_heading),
+            (1, along_heading),
+            (2, [0.0, 0.0, 0.5]),
+            (3, [0.0, 0.0, 0.5]),
+        ] {
+            assert!(
+                close3(forward(&list[n]), want),
+                "heading {heading}, unit {n}: mesh +z at {:?}, want {want:?}",
+                forward(&list[n])
+            );
+        }
+        // The same structure is the same transform at every heading.
+        assert!(close3(forward(&list[3]), forward(&list_at(0.3, 8.0)[3])));
+        // The markers keep the heading they had: the structure's marker is
+        // turned by it, its +x lying along (cos h, 0, sin h) times its size.
+        let far = list_at(heading, 200.920);
+        let size = far[3].transform[0];
+        let want = [h.cos(), 0.0, h.sin()];
+        assert!(
+            (0..3).all(|i| (size[i] - want[i] * size[0].hypot(size[2])).abs() <= 1e-3),
+            "marker turned from its heading: {size:?}"
+        );
+    }
+}
+
+/// Over the installed catalog, the rule that a kind whose categories hold
+/// STRUCTURE faces south and the marker's rule that a kind with no motion is
+/// the still marker classify 15 of the 568 kinds differently (REN-157).
+#[test]
+fn conformance_installed_structure_rule_and_marker_rule_differ_on_15_kinds() {
+    use crate::prepare::prepare_replay;
+
+    let Some(fa) = supercom_testkit::require_game() else {
+        return;
+    };
+    let scratch = crate::testing::Scratch::new("structure-census");
+    let prepared = prepare_replay(
+        Some(&fa),
+        &crate::testing::committed_log(),
+        scratch.cache_vars(),
+    );
+    assert!(prepared.is_ok(), "{:?}", prepared.as_ref().err());
+    let Ok(prepared) = prepared else { return };
+    let units = &prepared.state.world().units;
+    let differing: Vec<&str> = units
+        .values()
+        .filter(|kind| kind.categories.contains("STRUCTURE") != (kind.motion == MotionType::None))
+        .map(|kind| kind.id.as_str())
+        .collect();
+    let (moving, still): (Vec<&str>, Vec<&str>) = differing.iter().partition(|id| {
+        units
+            .get(**id)
+            .is_some_and(|k| k.motion != MotionType::None)
+    });
+    assert_eq!(units.len(), 568, "the catalog holds every installed kind");
+    assert_eq!(
+        (differing.len(), moving.len(), still.len()),
+        (15, 1, 14),
+        "differing {differing:?}"
+    );
 }
