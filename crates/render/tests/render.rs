@@ -579,8 +579,9 @@ fn render_zoom_out_from_a_corner_shows_the_whole_extent() {
 
         camera.go_strategic(&mesh);
         let (_, far) = camera.zoom_range();
-        let (near, _) = camera.zoom_range();
-        let steps = -0.01 * far / (0.02 * (far - near));
+        // One percent inside the far end: 2 to the power 0.4 times the steps
+        // is 0.99.
+        let steps = 0.99_f32.log2() / 0.4;
         camera.zoom(&mesh, steps, ZoomSpeed::Normal);
         assert!(close(camera.distance(), 0.99 * far, far * 1e-4));
         let t = camera.target();
@@ -844,16 +845,17 @@ fn render_clip_planes_bound_every_visible_vertex() {
     let mut ridge_camera = ok(Camera::for_mesh(&ridge_mesh, 1.0));
     ridge_camera.zoom(&ridge_mesh, 100.0, ZoomSpeed::Normal);
     let wanted = [
-        // At the far end the eye is 77.2548 over the highest vertex, within
+        // At the far end the eye is 50.2299 over the highest vertex, within
         // reach of the ridge's 10, so its clearance is its distance, and
-        // near = cos t / 2 times it, where cos t = 1 / sqrt(1 + tan^2 22.5
-        // (1 + aspect^2)) = 0.862856 at aspect 1: 33.3299.
-        (77.254_83, 33.329_9, 138.291_5),
+        // near = cos t / 2 times it, where cos t = 1 / sqrt(1 + tan^2 32.5
+        // (1 + 1 / aspect^2)) = 0.742942 at aspect 1: 18.6590; far = 1.1
+        // hypot(90.5097, 50.2299 + 10) = 119.5900.
+        (50.229_94, 18.659, 119.59),
         // At the near end the target stands on the ground at 0 and the eye
-        // 8 sin 35 = 4.588611 above it, clear of the ridge, so near = 0.5 *
-        // 0.862856 * 4.588611 = 1.979656; far = 1.1 hypot(90.5097 + 8 cos
-        // 35, 8 sin 35 + 10) = 107.9684.
-        (8.0, 1.979_66, 107.968_4),
+        // 3.92421 sin 40 = 2.52244 above it, clear of the ridge, so near =
+        // 0.5 * 0.742942 * 2.52244 = 0.937012; far = 1.1 hypot(90.5097 +
+        // 3.92421 cos 40, 3.92421 sin 40 + 10) = 103.7855.
+        (3.924_21, 0.937_012, 103.785_5),
     ];
     for (k, (distance, want_near, want_far)) in wanted.into_iter().enumerate() {
         if k == 1 {
@@ -978,36 +980,50 @@ fn render_height_normalization_and_shading() {
 // REN-016
 #[test]
 fn render_aspect_change_recomputes_range_and_reclamps() {
-    let tan = std::f32::consts::FRAC_PI_8.tan();
+    let tan = common::TAN_HALF_LENS;
     let mut camera = ok(Camera::new(512.0, 256.0, 0.0, 50.0, 1.0));
     let ground = mesh_over(512.0, 256.0, 0, 50);
-    let far_at = |aspect: f32| (256.0 / (tan * aspect)).max(128.0 / tan);
+    let far_at = |aspect: f32| (256.0 / tan).max(128.0 * aspect / tan);
     let (_, far_square) = camera.zoom_range();
     assert!(close(far_square, far_at(1.0), far_square * 1e-4));
 
+    // The horizontal field is held, so a wider screen is shorter in the
+    // view and needs a longer far end to fit the extent's height.
     assert!(camera.set_aspect(&ground, 4.0).is_ok());
     let (near, far_wide) = camera.zoom_range();
     assert!(
-        far_wide < far_square,
-        "a wider screen needs a shorter far end"
+        far_wide > far_square,
+        "a wider screen needs a longer far end"
     );
     assert!(close(far_wide, far_at(4.0), far_wide * 1e-4));
-    assert!(close(near, 8.0, 1e-6));
+    assert!(close(near, 3.924_21, 1e-4));
     assert!(
-        close(camera.distance(), far_wide, far_wide * 1e-5),
+        close(camera.distance(), far_square, far_square * 1e-5),
+        "a distance still in the range stays"
+    );
+
+    // A distance past the new far end is re-clamped to it: a map 256 wide
+    // and 512 high at its far end on a screen of aspect 1, then aspect 0.5.
+    let upright = mesh_over(256.0, 512.0, 0, 50);
+    let mut shrunk = ok(Camera::new(256.0, 512.0, 0.0, 50.0, 1.0));
+    assert!(shrunk.set_aspect(&upright, 0.5).is_ok());
+    let (_, far_narrow) = shrunk.zoom_range();
+    assert!(
+        close(shrunk.distance(), far_narrow, far_narrow * 1e-5),
         "distance re-clamped to the new far end"
     );
 
-    // On a square extent, aspect 2 leaves the vertical half-extent binding,
-    // so the distance stays 32 / tan(22.5 degrees) and the stored aspect
-    // alone puts the east edge's midpoint at half the screen's half-width.
+    // On a square extent, aspect 0.5 leaves the horizontal half-extent
+    // binding, so the distance stays 32 / tan(32.5 degrees) and the stored
+    // aspect alone puts the north edge's midpoint at half the screen's
+    // half-height.
     let square = flat_map(64, 64, 64.0, 64.0, 0);
     let square_mesh = ok(TerrainMesh::build(&square));
     let mut stretched = ok(Camera::for_mesh(&square_mesh, 1.0));
     stretched.zoom(&square_mesh, 100.0, ZoomSpeed::Normal);
-    assert!(stretched.set_aspect(&square_mesh, 2.0).is_ok());
+    assert!(stretched.set_aspect(&square_mesh, 0.5).is_ok());
     assert!(
-        close(stretched.distance(), 77.254_83, 77.254_83 * TOL),
+        close(stretched.distance(), 50.229_94, 50.229_94 * TOL),
         "distance {}",
         stretched.distance()
     );
@@ -1015,43 +1031,48 @@ fn render_aspect_change_recomputes_range_and_reclamps() {
     let east = clip(&m, [64.0, 0.0, 32.0]);
     let north = clip(&m, [32.0, 0.0, 0.0]);
     assert!(
-        close(east[0] / east[3], 0.5, 1e-4),
+        close(east[0] / east[3], 1.0, 1e-4),
         "east edge at {}",
         east[0] / east[3]
     );
     assert!(
-        close(north[1] / north[3], 1.0, 1e-4),
+        close(north[1] / north[3], 0.5, 1e-4),
         "north edge at {}",
         north[1] / north[3]
     );
 
-    // An aspect at which the strategic view would be no farther than the
-    // near end (8) is refused and leaves the camera as it was: 7.24 at aspect
-    // 100 (3 / tan 22.5 degrees) against 618.04 at aspect 1.
+    // The extent's width alone bounds the far end from below, whatever the
+    // aspect ratio, so no aspect ratio makes the strategic view no farther
+    // than the near end: a screen 100 times as wide as high over a map 512
+    // by 6 is accepted, and its far end is the height's, 3 * 100 / tan 32.5
+    // degrees = 470.9 against 401.8 at aspect 1.
     let mut tall = ok(Camera::new(512.0, 6.0, 0.0, 0.0, 1.0));
-    let kept = tall;
     let tall_ground = mesh_over(512.0, 6.0, 0, 0);
-    assert!(matches!(
-        tall.set_aspect(&tall_ground, 100.0),
-        Err(Error::ExtentTooSmall { .. })
-    ));
-    assert_eq!(tall, kept, "a refused aspect ratio changes nothing");
+    assert!(tall.set_aspect(&tall_ground, 100.0).is_ok());
+    assert!(
+        close(tall.zoom_range().1, 3.0 * 100.0 / tan, 470.9 * 1e-4),
+        "far end {}",
+        tall.zoom_range().1
+    );
 
-    let mut narrowed = ok(Camera::new(512.0, 256.0, 0.0, 50.0, 1.0));
-    set_distance(&mut narrowed, &ground, 200.0);
-    pan_to(&mut narrowed, &ground, 512.0, 256.0);
-    let offset_before = narrowed.target()[0] - 256.0;
-    assert!(narrowed.set_aspect(&ground, 4.0).is_ok());
+    // A map 256 wide and 512 high on a screen of aspect 1 has its far end
+    // set by its height; at aspect 0.5 the far end falls and the reach with
+    // it, so the target is re-clamped.
+    let mut narrowed = ok(Camera::new(256.0, 512.0, 0.0, 50.0, 1.0));
+    set_distance(&mut narrowed, &upright, 150.0);
+    pan_to(&mut narrowed, &upright, 256.0, 512.0);
+    let offset_before = narrowed.target()[0] - 128.0;
+    assert!(narrowed.set_aspect(&upright, 0.5).is_ok());
     let (narrow_near, narrow_far) = narrowed.zoom_range();
-    let share = (narrow_far - 200.0) / (narrow_far - narrow_near);
+    let share = (narrow_far - 150.0) / (narrow_far - narrow_near);
     let t = narrowed.target();
     assert!(
-        256.0 * share < offset_before,
+        128.0 * share < offset_before,
         "the change must narrow the reach"
     );
     assert!(
-        (t[0] - 256.0).abs() <= 256.0 * share + 1e-2
-            && (t[2] - 128.0).abs() <= 128.0 * share + 1e-2,
+        (t[0] - 128.0).abs() <= 128.0 * share + 1e-2
+            && (t[2] - 256.0).abs() <= 256.0 * share + 1e-2,
         "target {t:?} re-clamped to the narrowed reach {share}"
     );
 
@@ -1106,8 +1127,8 @@ fn render_camera_rejects_bad_inputs() {
         (512.0, 256.0, 0.0, 1.0, 0.0),
         (512.0, 256.0, 0.0, 1.0, nan),
         (512.0, 256.0, 0.0, 1.0, -2.0),
-        // A strategic view of 3 / tan 22.5 = 7.24 is no farther than 8.
-        (6.0, 6.0, 0.0, 1.0, 1.0),
+        // A strategic view of 2 / tan 32.5 = 3.14 is no farther than 3.92421.
+        (4.0, 4.0, 0.0, 1.0, 1.0),
     ] {
         assert!(
             Camera::new(w, h, lo, hi, a).is_err(),
@@ -1116,7 +1137,7 @@ fn render_camera_rejects_bad_inputs() {
     }
     assert!(
         Camera::new(10.0, 10.0, 0.0, 1.0, 1.0).is_ok(),
-        "a strategic view of 5 / tan 22.5 = 12.07 is farther than the near end 8"
+        "a strategic view of 5 / tan 32.5 = 7.85 is farther than the near end 3.92421"
     );
     assert!(matches!(
         Camera::new(512.0, 256.0, 5.0, 4.0, 1.0),

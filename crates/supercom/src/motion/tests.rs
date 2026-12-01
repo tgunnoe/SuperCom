@@ -45,8 +45,10 @@ fn camera_over(mesh: &TerrainMesh) -> Camera {
 /// A camera at distance `d` with its target at `(x, z)`.
 fn at(mesh: &TerrainMesh, d: f32, x: f32, z: f32) -> Camera {
     let mut camera = camera_over(mesh);
-    let (near, far) = camera.zoom_range();
-    camera.zoom(mesh, (d - far) / (0.02 * (far - near)), ZoomSpeed::Normal);
+    let (_, far) = camera.zoom_range();
+    // The distance after `s` steps from the far end is far times 2 to the
+    // power 0.4 s.
+    camera.zoom(mesh, (d / far).log2() / 0.4, ZoomSpeed::Normal);
     let t = camera.target();
     camera.pan(mesh, x - t[0], z - t[2]);
     camera
@@ -90,10 +92,10 @@ fn wheel(lines: f32, fast: bool, cursor: Option<[f32; 2]>) -> Input {
     }
 }
 
-/// One line toward the near end is one step of 0.02 of the zoom range, 0.08
-/// with shift; a fractional wheel is the fraction; a wheel toward the far end
-/// goes back; input that is not finite leaves both cameras as they were; and
-/// Home sets the goal to the strategic view.
+/// One line toward the near end multiplies the distance by 2 to the power
+/// -0.4, four lines' worth with shift; a fractional wheel is the fraction; a
+/// wheel toward the far end goes back; input that is not finite leaves both
+/// cameras as they were; and Home sets the goal to the strategic view.
 #[test]
 fn supercom_frame_inputs_move_the_goal_camera() {
     let mesh = big();
@@ -114,9 +116,9 @@ fn supercom_frame_inputs_move_the_goal_camera() {
         goal
     };
     for (input, want) in [
-        (wheel(1.0, false, None), far - 0.02 * range),
-        (wheel(1.0, true, None), far - 0.08 * range),
-        (wheel(2.5, false, None), far - 0.05 * range),
+        (wheel(1.0, false, None), far * 0.757_858),
+        (wheel(1.0, true, None), far * 0.329_877),
+        (wheel(2.5, false, None), far * 0.5),
         (wheel(-1.0, false, None), far),
     ] {
         let goal = run(input);
@@ -137,7 +139,7 @@ fn supercom_frame_inputs_move_the_goal_camera() {
         Held::default(),
         None,
     );
-    assert!((goal.distance() - (far - 0.10 * range)).abs() <= range * 1e-4);
+    assert!((goal.distance() - far * 0.25).abs() <= range * 1e-4);
 
     // Input that is not finite changes neither camera.
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -229,8 +231,8 @@ fn meeting(goal: &Camera, pixel: [f32; 2], size: (f32, f32), y: f32) -> [f32; 2]
 fn supercom_wheel_zooms_toward_the_ground_under_the_cursor() {
     let mesh = mesh_with(1024.0, |_, _| 3);
     let drawn = at(&mesh, 60.0, 300.0, 300.0);
-    let (near, far) = drawn.zoom_range();
-    let step = 0.02 * (far - near);
+    // One line in from 60 multiplies the distance by 2 to the power -0.4.
+    let step = 60.0 * (1.0 - 0.757_858);
     let size = (200.0, 200.0);
     let cursor = [150.0, 60.0];
     let under = drawn
@@ -669,11 +671,11 @@ fn supercom_glide_brings_the_drawn_camera_to_the_goal() {
     // Both cameras take a new aspect ratio together; a refusal leaves
     // both as they were.
     let (mut a, mut b) = (goal, start);
-    assert!(set_aspects(&mut a, &mut b, &mesh, 0.5).is_ok());
+    assert!(set_aspects(&mut a, &mut b, &mesh, 2.0).is_ok());
     assert!((a.zoom_range().1 - b.zoom_range().1).abs() <= 1e-3);
     assert!(
-        (a.zoom_range().1 - 2.0 * 512.0 / 0.414_213_57).abs() <= 1.0,
-        "a tall screen needs twice the distance: {}",
+        (a.zoom_range().1 - 2.0 * 512.0 / 0.637_070_26).abs() <= 1.0,
+        "a screen twice as wide as high needs twice the distance: {}",
         a.zoom_range().1
     );
     let (a_before, b_before) = (a, b);

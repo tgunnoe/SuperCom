@@ -11,12 +11,6 @@ use supercom_scmap::{Heightmap, Map, Water};
 /// the crate; the vertical tangent is this one over the aspect ratio.
 pub const TAN_HALF_LENS: f32 = 0.637_070_26;
 
-/// Tangent of half the 45 degree vertical field of view, stated in the
-/// camera clauses and computed here without the crate.
-pub fn tan_half_fov() -> f32 {
-    std::f32::consts::FRAC_PI_8.tan()
-}
-
 /// Whether `a` and `b` differ by at most `tol`.
 pub fn close(a: f32, b: f32, tol: f32) -> bool {
     (a - b).abs() <= tol
@@ -167,10 +161,10 @@ impl Frame {
     pub fn depth_inside(&self, p: [f32; 3], tol: f32) -> Option<f32> {
         let d = sub(p, self.eye);
         let depth = dot(d, self.forward);
-        let tv = tan_half_fov();
+        let tan = TAN_HALF_LENS;
         let inside = depth > 0.0
-            && dot(d, self.right).abs() <= depth * tv * self.aspect * (1.0 + tol)
-            && dot(d, self.up).abs() <= depth * tv * (1.0 + tol);
+            && dot(d, self.right).abs() <= depth * tan * (1.0 + tol)
+            && dot(d, self.up).abs() <= depth * tan / self.aspect * (1.0 + tol);
         inside.then_some(depth)
     }
 }
