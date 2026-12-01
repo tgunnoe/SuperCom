@@ -26,8 +26,8 @@ mod textured_shader;
 mod water;
 
 pub use camera::{
-    Camera, FAST_ZOOM_STEP, FOV_Y_RADIANS, NEAR_DISTANCE, NEAR_PITCH_RADIANS, NORMAL_ZOOM_STEP,
-    ZoomSpeed,
+    Anchor, Camera, FAST_ZOOM_STEP, FOV_Y_RADIANS, NEAR_DISTANCE, NEAR_PITCH_RADIANS,
+    NORMAL_ZOOM_STEP, ZoomSpeed,
 };
 pub use error::{Error, TextureFault, TextureItem};
 pub use gate::{GpuGate, gpu_gate};

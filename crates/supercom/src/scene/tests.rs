@@ -226,6 +226,55 @@ fn supercom_scene_colours_and_dimming() {
     );
 }
 
+/// Every instance carries the factor its colour was dimmed by: 0.4 plus
+/// 0.6 times the build progress for an unfinished entity, as marker and as
+/// mesh, and 1 for a complete one, an unknown kind, and a projectile.
+#[test]
+fn supercom_every_instance_carries_the_factor_its_colour_was_dimmed_by() {
+    let kinds = kinds();
+    let mut state = state_of(&kinds);
+    let half = state.spawn(Army(1), "mobile1", pos(10.0, 0.0, 10.0), hundred());
+    let start = state.spawn(Army(2), "static1", pos(20.0, 0.0, 10.0), hundred());
+    let finished = state.spawn(Army(1), "mobile1", pos(30.0, 0.0, 10.0), hundred());
+    let ghost = state.spawn(Army(1), "unknown", pos(40.0, 0.0, 10.0), hundred());
+    for (id, built) in [(half, 5), (start, 0)] {
+        if let Some(entity) = state.entities.get_mut(&id) {
+            entity.complete = false;
+            entity.built = Q::from_num(built);
+        }
+    }
+    state.projectiles.insert(
+        ProjectileId(1),
+        Projectile {
+            id: ProjectileId(1),
+            army: Army(1),
+            source: finished,
+            kind: None,
+            pos: pos(20.0, 30.0, 40.0),
+            vel: [0.0; 3],
+            target: None,
+            aim: pos(0.0, 0.0, 0.0),
+            damage: Q::ZERO,
+            damage_radius: 0.0,
+            damage_type: String::new(),
+            lifetime: None,
+        },
+    );
+    assert!(state.entities.contains_key(&ghost));
+    let markers =
+        instances(&state, &Kept::default(), 0.0, &kinds, &ramp_mesh(), 8.0).unwrap_or_default();
+    // Close up the two mobile kinds draw as meshes, the static one as its
+    // marker.
+    let meshes = drawn(&state, &kinds, 8.0);
+    for (what, list) in [("markers", markers), ("meshes", meshes)] {
+        let factors: Vec<f32> = list.iter().map(|i| i.dimming).collect();
+        assert_eq!(factors.len(), 5, "{what}");
+        for (factor, want) in factors.iter().zip([0.7, 0.4, 1.0, 1.0, 1.0]) {
+            assert!(close(*factor, want), "{what}: {factors:?}");
+        }
+    }
+}
+
 /// A marker is the larger of the unit's size and a share of the distance,
 /// at both ends of the zoom range.
 #[test]

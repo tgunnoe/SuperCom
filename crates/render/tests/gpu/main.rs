@@ -1492,6 +1492,7 @@ fn at(model: usize, position: [f32; 3], color: [f32; 3], style: Style) -> Instan
         ],
         color,
         style,
+        dimming: 1.0,
     }
 }
 
@@ -3058,6 +3059,48 @@ fn conformance_gpu_mask_lookup_divides_by_each_extent_on_a_map_that_is_not_squar
     }
 }
 
+/// Pins REN-093's weight on the shader, where the pure test pins it on the
+/// CPU: a layer of 255 in the first channel, blended over a base of 0 by a
+/// mask byte of 160 or 191, shows the weight twice the value less one,
+/// 65/255 and 127/255, so a weight wrong by one hundredth (2.55 in 255)
+/// misses the tolerance of 2 in at least one case.
+#[test]
+fn conformance_gpu_mask_weight_is_twice_the_value_less_one() {
+    let map = lit_plane();
+    let mut set = blend_set(Blend::Four, &[], Filtering::Nearest);
+    set.base = solid_layer([0, 0, 0, 9]);
+    set.layers[0] = Some(solid_layer([255, 0, 0, 9]));
+    set.low = texture_level(
+        2,
+        2,
+        &[
+            [160, 0, 0, 0],
+            [191, 0, 0, 0],
+            [160, 0, 0, 0],
+            [191, 0, 0, 0],
+        ],
+    );
+    set.top = solid_layer([10, 20, 250, 0]);
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        must(renderer.set_terrain_textures(&set), "the set is accepted");
+        let mesh = scene(&mut renderer, &map, false);
+        let camera = must(Camera::for_mesh(&mesh, 1.0), "the camera builds");
+        let frame = draw_frame(&mut renderer, &camera, SIZE, "mask-weight");
+        for (at, stored) in [((12.0, 20.0), 65.0), ((52.0, 20.0), 127.0)] {
+            let (x, y) = lit_pixel(&camera, at, SIZE);
+            let want = stored_pixel([stored, 0.0, 0.0], 1.0, format);
+            assert!(
+                frame.is_terrain(x, y) && near(frame.at(x, y), want),
+                "{format:?} at {at:?}: {:?}, want {want:?}",
+                frame.at(x, y)
+            );
+        }
+    }
+}
+
 // ---- the textured models (REN-118 to REN-136) ---------------------------
 
 /// The army colour of the textured models' tests, linear.
@@ -3213,6 +3256,77 @@ fn conformance_gpu_textured_model_turns_the_normal_and_dims_only_the_army_part()
                 near(got, want),
                 "{format:?} dimmed, alpha {alpha}: {got:?}, want {want:?}"
             );
+        }
+    }
+}
+
+// REN-138
+#[test]
+fn conformance_gpu_textured_model_is_dimmed_whole_by_the_instance_factor() {
+    // A square whose normals lie along the light, so the light factor is 1,
+    // with the colour texel (200, 120, 60) and the army colour (0.9, 0.1,
+    // 0.1) dimmed by 0.4, 0.7, and 1: the instance's colour is the army's
+    // times the factor, and the factor dims the whole fragment once. Where
+    // the second alpha is 0 the pixel is the texel's linear colour times the
+    // factor; where it is 255 it is the dimmed army colour itself.
+    let facing_light = Model {
+        normals: vec![LIGHT_DIRECTION; 4],
+        ..textured_square(1.0)
+    };
+    let army = [0.9_f32, 0.1, 0.1];
+    let factors = [0.4_f32, 0.7, 1.0];
+    // Rgba8UnormSrgb and Bgra8UnormSrgb read back the stored values, Unorm
+    // the linear ones.
+    let want = |alpha: u8, srgb: bool| -> [[f64; 3]; 3] {
+        match (alpha, srgb) {
+            (0, true) => [
+                [132.0, 77.0, 37.0],
+                [170.0, 101.0, 50.0],
+                [200.0, 120.0, 60.0],
+            ],
+            (0, false) => [[59.0, 19.0, 5.0], [103.0, 34.0, 8.0], [147.0, 48.0, 12.0]],
+            (_, true) => [
+                [162.0, 56.0, 56.0],
+                [208.0, 75.0, 75.0],
+                [243.0, 89.0, 89.0],
+            ],
+            (_, false) => [[92.0, 10.0, 10.0], [161.0, 18.0, 18.0], [230.0, 26.0, 26.0]],
+        }
+    };
+    for format in FORMATS {
+        let Some(mut renderer) = gpu(format) else {
+            return;
+        };
+        let camera = ground_scene(&mut renderer);
+        must(
+            renderer.upload_models(std::slice::from_ref(&facing_light)),
+            "the set uploads",
+        );
+        let lit_at = [32.0, 8.0, 32.0];
+        for alpha in [0_u8, 255] {
+            must(
+                renderer.set_model_textures(
+                    0,
+                    &model_textures(
+                        Filtering::Nearest,
+                        &[[200, 120, 60, 255]],
+                        &[[1, 2, 3, alpha]],
+                        (1, 1),
+                    ),
+                ),
+                "the pair is accepted",
+            );
+            for (factor, expected) in factors.iter().zip(want(alpha, format.is_srgb())) {
+                let mut instance = at(0, lit_at, army.map(|c| c * factor), Style::Lit);
+                instance.dimming = *factor;
+                must(renderer.set_instances(&[instance]), "the list is stored");
+                let frame = draw_frame(&mut renderer, &camera, SIZE, "textured-dimmed-whole");
+                let got = probe(&frame, &camera, lit_at);
+                assert!(
+                    near(got, expected),
+                    "{format:?} factor {factor}, second alpha {alpha}: {got:?}, want {expected:?}"
+                );
+            }
         }
     }
 }

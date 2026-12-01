@@ -506,8 +506,8 @@ fn source_files(dir: &Path, into: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// The factions' names a string literal of the binary never holds, and the
-/// one place a literal equal to `Aeon` stands: the line of the family list
+/// The factions' names, compared without regard to letter case, that a
+/// string literal of the binary never holds, and the one place a literal equal to `Aeon` stands: the line of the family list
 /// in the file that defines it, once.
 const FACTIONS: [&str; 4] = ["UEF", "Aeon", "Cybran", "Seraphim"];
 
@@ -525,7 +525,11 @@ fn faction_literals(text: &str, relative: &Path) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
     let mut found = Vec::new();
     for (line, literal) in string_literals_at(text) {
-        if !FACTIONS.iter().any(|faction| literal.contains(faction)) {
+        let lower = literal.to_lowercase();
+        if !FACTIONS
+            .iter()
+            .any(|faction| lower.contains(&faction.to_lowercase()))
+        {
             continue;
         }
         let defining = lines
@@ -586,6 +590,25 @@ fn supercom_binary_names_no_faction() {
     assert_eq!(faction_literals(longer, home), ["AeonCZAR"]);
     let other = "pub const FAMILIES: [&str; 1] = [\"Seraphim\"];\n";
     assert_eq!(faction_literals(other, home), ["Seraphim"]);
+    // The names are compared without regard to letter case: a literal in
+    // capitals or in lower case is refused in any file, `AEON` on the list's
+    // own line is refused, and the list's own `Aeon` is still admitted.
+    for (literal, name) in [
+        ("CYBRAN", "Cybran"),
+        ("uef", "UEF"),
+        ("AEON", "Aeon"),
+        ("sErApHiM", "Seraphim"),
+    ] {
+        let line = format!("let a = \"{literal}\";\n");
+        assert_eq!(
+            faction_literals(&line, Path::new("src/units.rs")),
+            [literal],
+            "{name} as {literal} in another file"
+        );
+    }
+    let shouted = "pub const FAMILIES: [&str; 2] = [\"Unit\", \"AEON\"];\n";
+    assert_eq!(faction_literals(shouted, home), ["AEON"]);
+    assert_eq!(faction_literals(list, home), Vec::<String>::new());
     // A comment line that names FAMILIES and the quoted name does not admit
     // a literal on another line of the defining file.
     let moved = "// FAMILIES holds \"Aeon\"\nconst OTHER: &str = \"Aeon\";\n\

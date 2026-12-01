@@ -14,3 +14,14 @@ copy_observed_words              = "forged alliance steam"
 zoom_in_keeps_point_under_cursor = false
 zoom_in_words                    = "the view only move toward it"
 zoom_out_words                   = "its straight back, until the entire map is centered. it also tilts at an angle while zooming in, and zooming all the way out goes straight up 90 degree look at the whole map. when zooming out and you're on the edge of the map, the zoom will bump the side of the map and push the view coninously to center the whole map"
+
+[look_2026_11_29]
+build                    = "Supreme Commander: Forged Alliance, Steam build 2845"
+build_and_platform_basis = "the build and platform are those of tools/spec_eval/sim/observed/SIM-087.toml, resting on the head's 'yes' to the question whether the setup was October's"
+choice                   = "Keep it under the cursor (Recommended)"
+choice_words             = "The place under the cursor when you start zooming in is still under the cursor when you stop, as far as the map's edge allows. The glide lets it lag slightly during the motion."
+closest_zoom_words       = "the zoom is about as close"
+cursor_zoom_words        = "the zoom in toward cursor needs work, in the original it always ended up pretty much where the cursor was pointed even though it may not have been exactly zooming into the cursor. in this version, i zoom into a corner of the map and i don't see the corner! its out of view. maybe how they did it was linearly; increasingly follow the cursor at closer views; i don't know exactly, but it doesn't work well as is"
+date                     = "2026-11-29"
+maps_compared            = "not stated by the observer"
+platform                 = "Linux, Proton 11.0-100"

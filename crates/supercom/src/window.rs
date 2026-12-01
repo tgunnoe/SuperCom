@@ -9,7 +9,10 @@ use crate::frame::{FramePlan, Progress, Step, frame_plan};
 use crate::ground::{Source, load};
 use crate::input::{Input, Key, cursor_pixel, key_input, wheel_input};
 use crate::interp::Kept;
-use crate::motion::{Clock, Held, KeyChange, apply_frame, glide, key_change, set_aspects};
+use crate::motion::{
+    CameraStep, Carried, Event, FrameInput, Image, KeyChange, anchor_after, apply_frame,
+    frame_outcome, glide, key_change, set_aspects,
+};
 use crate::pacing::{Pace, pace};
 use crate::prepare::Prepared;
 use crate::scene::scene_instances;
@@ -26,7 +29,7 @@ use supercom_render::wgpu::{
     CompositeAlphaMode, PresentMode, SurfaceColorSpace, SurfaceConfiguration, SurfaceTexture,
     TextureUsages, TextureView, TextureViewDescriptor,
 };
-use supercom_render::{Camera, Renderer, SurfaceRenderer, TerrainMesh, WaterPlane};
+use supercom_render::{Anchor, Camera, Renderer, SurfaceRenderer, TerrainMesh, WaterPlane};
 use supercom_scmap::Map;
 use supercom_sim::{Digest, Replay, State, commands_at};
 use winit::application::ApplicationHandler;
@@ -294,11 +297,9 @@ struct App {
     /// The cursor's pixel in the window, none until it moves into it and
     /// after it leaves.
     cursor: Option<[f32; 2]>,
-    /// The pan keys held now and those tapped since the last drawn frame.
-    held: Held,
-    /// The wheel and strategic inputs since the last drawn frame.
-    pending: Vec<Input>,
-    clock: Clock,
+    /// What the cameras' next step takes: the clock, the inputs gathered, the
+    /// pan keys held, and the anchor.
+    carried: Carried,
     epoch: Instant,
     outcome: Option<Result<Outcome, RunError>>,
     replay: Option<Replaying>,
@@ -322,9 +323,7 @@ pub fn run(
         gfx: None,
         shift: false,
         cursor: None,
-        held: Held::default(),
-        pending: Vec::new(),
-        clock: Clock::default(),
+        carried: Carried::default(),
         epoch: Instant::now(),
         outcome: None,
         replay: None,
@@ -365,9 +364,7 @@ pub fn run_replay(
         gfx: None,
         shift: false,
         cursor: None,
-        held: Held::default(),
-        pending: Vec::new(),
-        clock: Clock::default(),
+        carried: Carried::default(),
         epoch: Instant::now(),
         outcome: None,
         replay: Some(Replaying {
@@ -400,23 +397,50 @@ fn set_scene(replaying: &Replaying, gfx: &mut Gfx) -> Result<(), RunError> {
 
 /// A drawn frame's step of the cameras: the inputs and the held keys move the
 /// goal, and the drawn camera glides toward it.
-fn step_cameras(
-    gfx: &mut Gfx,
-    size: (u32, u32),
-    inputs: &[Input],
-    held: Held,
-    seconds: Option<f32>,
-) {
+fn step_cameras(gfx: &mut Gfx, size: (u32, u32), step: &CameraStep, anchor: &mut Option<Anchor>) {
     apply_frame(
         &mut gfx.goal,
         &gfx.drawn,
         &gfx.mesh,
         size,
-        inputs,
-        held,
-        seconds,
+        FrameInput {
+            inputs: &step.inputs,
+            held: step.held,
+            seconds: step.seconds,
+        },
+        anchor,
     );
-    glide(&mut gfx.drawn, &gfx.goal, &gfx.mesh, seconds);
+    glide(&mut gfx.drawn, &gfx.goal, &gfx.mesh, step.seconds);
+}
+
+/// Gives both cameras the new aspect ratio and configures the surface for a
+/// frame of `size`.
+fn configure_surface(gfx: &mut Gfx, size: (u32, u32), aspect: f32) -> Result<(), RunError> {
+    if let Err(error) = set_aspects(&mut gfx.goal, &mut gfx.drawn, &gfx.mesh, aspect)
+        && !gfx.aspect_reported
+    {
+        gfx.aspect_reported = true;
+        eprintln!("supercom: the camera keeps its aspect ratio: {error}");
+    }
+    let config = SurfaceConfiguration {
+        usage: TextureUsages::RENDER_ATTACHMENT,
+        format: gfx.surface.format,
+        color_space: SurfaceColorSpace::Auto,
+        width: size.0,
+        height: size.1,
+        present_mode: PresentMode::AutoVsync,
+        desired_maximum_frame_latency: 2,
+        alpha_mode: CompositeAlphaMode::Auto,
+        view_formats: Vec::new(),
+    };
+    let surface = &gfx.surface;
+    surface.renderer.guarded("surface configuration", || {
+        surface
+            .surface
+            .configure(surface.renderer.device(), &config);
+    })?;
+    gfx.configured = Some(size);
+    Ok(())
 }
 
 /// Everything between the window and the first frame, in the order of the
@@ -504,6 +528,12 @@ impl App {
         }
     }
 
+    /// Tells the cameras' carried state that this frame drew no image.
+    fn not_drawn(&mut self) {
+        let (carried, _) = frame_outcome(std::mem::take(&mut self.carried), Image::None, 0.0);
+        self.carried = carried;
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         let Some(gfx) = self.gfx.as_mut() else {
             return;
@@ -511,42 +541,12 @@ impl App {
         let inner = gfx.window.inner_size();
         let size = (inner.width, inner.height);
         let FramePlan::Draw { configure, aspect } = frame_plan(size, gfx.configured) else {
-            self.clock.skipped();
+            self.not_drawn();
             return;
         };
-        if configure {
-            if let Err(error) = set_aspects(&mut gfx.goal, &mut gfx.drawn, &gfx.mesh, aspect)
-                && !gfx.aspect_reported
-            {
-                gfx.aspect_reported = true;
-                eprintln!("supercom: the camera keeps its aspect ratio: {error}");
-            }
-            let config = SurfaceConfiguration {
-                usage: TextureUsages::RENDER_ATTACHMENT,
-                format: gfx.surface.format,
-                color_space: SurfaceColorSpace::Auto,
-                width: size.0,
-                height: size.1,
-                present_mode: PresentMode::AutoVsync,
-                desired_maximum_frame_latency: 2,
-                alpha_mode: CompositeAlphaMode::Auto,
-                view_formats: Vec::new(),
-            };
-            let surface = &gfx.surface;
-            let done = surface.renderer.guarded("surface configuration", || {
-                surface
-                    .surface
-                    .configure(surface.renderer.device(), &config);
-            });
-            match done {
-                Ok(()) => gfx.configured = Some(size),
-                Err(error) => return self.finish(event_loop, Err(error.into())),
-            }
+        if configure && let Err(error) = configure_surface(gfx, size, aspect) {
+            return self.finish(event_loop, Err(error));
         }
-        let seconds = self.clock.drawn(self.epoch.elapsed().as_secs_f64());
-        let inputs = std::mem::take(&mut self.pending);
-        step_cameras(gfx, size, &inputs, self.held, seconds);
-        self.held = self.held.frame_over();
         if let Some(replaying) = self.replay.as_mut()
             && let Err(error) = replaying.advance()
         {
@@ -568,14 +568,28 @@ impl App {
             }
         });
         match acquired {
-            Err(error) => self.finish(event_loop, Err(error.into())),
-            Ok(Acquired::Occluded) => {}
-            Ok(Acquired::Retry) => self.stall(event_loop),
+            Err(error) => {
+                self.not_drawn();
+                self.finish(event_loop, Err(error.into()));
+            }
+            Ok(Acquired::Occluded) => self.not_drawn(),
+            Ok(Acquired::Retry) => {
+                self.not_drawn();
+                self.stall(event_loop);
+            }
             Ok(Acquired::Reconfigure) => {
                 gfx.configured = None;
+                self.not_drawn();
                 self.stall(event_loop);
             }
             Ok(Acquired::Frame(frame, view)) => {
+                let now = self.epoch.elapsed().as_secs_f64();
+                let (carried, step) =
+                    frame_outcome(std::mem::take(&mut self.carried), Image::Drawn, now);
+                self.carried = carried;
+                if let Some(step) = step {
+                    step_cameras(gfx, size, &step, &mut self.carried.anchor);
+                }
                 if let Some(replaying) = &self.replay
                     && let Err(error) = set_scene(replaying, gfx)
                 {
@@ -633,7 +647,16 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => self.finish(event_loop, Ok(Outcome::Closed)),
-            WindowEvent::Resized(_) | WindowEvent::Occluded(false) => {
+            WindowEvent::Resized(size) => {
+                self.carried.anchor = anchor_after(
+                    self.carried.anchor,
+                    Event::Resized((size.width, size.height)),
+                );
+                if let Some(gfx) = &self.gfx {
+                    gfx.window.request_redraw();
+                }
+            }
+            WindowEvent::Occluded(false) => {
                 if let Some(gfx) = &self.gfx {
                     gfx.window.request_redraw();
                 }
@@ -642,14 +665,21 @@ impl ApplicationHandler for App {
                 self.shift = modifiers.state().shift_key();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = Some(cursor_pixel(position));
+                let pixel = cursor_pixel(position);
+                self.cursor = Some(pixel);
+                self.carried.anchor = anchor_after(self.carried.anchor, Event::CursorMoved(pixel));
             }
-            WindowEvent::CursorLeft { .. } => self.cursor = None,
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = None;
+                self.carried.anchor = anchor_after(self.carried.anchor, Event::CursorLeft);
+            }
             WindowEvent::Focused(false) => {
-                self.held = self.held.after(KeyChange::FocusLost);
+                self.carried.held = self.carried.held.after(KeyChange::FocusLost);
+                self.carried.anchor = anchor_after(self.carried.anchor, Event::FocusLost);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                self.pending
+                self.carried
+                    .pending
                     .push(wheel_input(delta, self.shift, self.cursor));
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -659,12 +689,14 @@ impl ApplicationHandler for App {
                 {
                     match key {
                         Key::Pan(direction) => {
-                            self.held =
-                                self.held
-                                    .after(key_change(event.state, event.repeat, direction));
+                            self.carried.held = self.carried.held.after(key_change(
+                                event.state,
+                                event.repeat,
+                                direction,
+                            ));
                         }
                         Key::Strategic if pressed && !event.repeat => {
-                            self.pending.push(Input::Strategic);
+                            self.carried.pending.push(Input::Strategic);
                         }
                         Key::Close if pressed => self.finish(event_loop, Ok(Outcome::Closed)),
                         Key::Strategic | Key::Close => {}

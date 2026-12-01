@@ -49,8 +49,10 @@ const VERTEX_ATTRIBUTES: [VertexAttribute; 2] = [
 ];
 
 /// The instance buffer's attributes: the transform's four columns, then the
-/// colour. Locations 0 and 1 belong to the vertex buffer.
-const INSTANCE_ATTRIBUTES: [VertexAttribute; 5] = [
+/// colour, then the dimming factor. Locations 0 and 1 belong to the vertex
+/// buffer, and 7 to a textured model's coordinates; the lit and flat module
+/// does not read the factor.
+const INSTANCE_ATTRIBUTES: [VertexAttribute; 6] = [
     VertexAttribute {
         format: VertexFormat::Float32x4,
         offset: 0,
@@ -75,6 +77,11 @@ const INSTANCE_ATTRIBUTES: [VertexAttribute; 5] = [
         format: VertexFormat::Float32x3,
         offset: 64,
         shader_location: 6,
+    },
+    VertexAttribute {
+        format: VertexFormat::Float32,
+        offset: 76,
+        shader_location: 8,
     },
 ];
 
@@ -534,6 +541,7 @@ impl Renderer {
                     .iter()
                     .flatten()
                     .chain(i.color.iter())
+                    .chain(std::iter::once(&i.dimming))
                     .copied()
                     .collect::<Vec<f32>>()
             })

@@ -36,6 +36,7 @@ struct Placed {
     @location(4) column_2: vec4<f32>,
     @location(5) column_3: vec4<f32>,
     @location(6) color: vec3<f32>,
+    @location(8) dimming: f32,
 }
 
 struct UnitFragment {
@@ -43,6 +44,7 @@ struct UnitFragment {
     @location(0) normal: vec3<f32>,
     @location(1) color: vec3<f32>,
     @location(2) coordinate: vec2<f32>,
+    @location(3) dimming: f32,
 }
 
 @vertex
@@ -54,6 +56,7 @@ fn vs_textured_model(vertex: UnitVertex, placed: Placed) -> UnitFragment {
     out.normal = normalize(turn * vertex.normal);
     out.color = placed.color;
     out.coordinate = vertex.coordinate;
+    out.dimming = placed.dimming;
     return out;
 }
 
@@ -73,11 +76,12 @@ fn srgb_decode(v: vec3<f32>) -> vec3<f32> {
 fn fs_textured_model(fragment: UnitFragment) -> @location(0) vec4<f32> {
     let texel = textureSample(colour_texture, unit_sampler, fragment.coordinate).rgb;
     let alpha = textureSample(second_texture, unit_sampler, fragment.coordinate).a;
-    let stored = texel * (1.0 - alpha) + srgb_encode(clamp(fragment.color, vec3<f32>(0.0), vec3<f32>(1.0))) * alpha;
+    let army = clamp(fragment.color / fragment.dimming, vec3<f32>(0.0), vec3<f32>(1.0));
+    let stored = texel * (1.0 - alpha) + srgb_encode(army) * alpha;
     let facing = max(dot(normalize(fragment.normal), LIGHT), 0.0);
     let light = AMBIENT + (1.0 - AMBIENT) * facing;
     let lit = clamp(stored * light, vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec4<f32>(clamp(srgb_decode(lit), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    return vec4<f32>(clamp(fragment.dimming * srgb_decode(lit), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 ";
 

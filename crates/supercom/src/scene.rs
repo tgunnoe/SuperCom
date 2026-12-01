@@ -62,7 +62,7 @@ pub fn army_colour(army: Army) -> [f32; 3] {
 /// `DIM_FLOOR + (1 - DIM_FLOOR) * progress`.
 #[must_use]
 pub fn dim(colour: [f32; 3], progress: f64) -> [f32; 3] {
-    let factor = to_f32(DIM_FLOOR + (1.0 - DIM_FLOOR) * progress.clamp(0.0, 1.0));
+    let factor = dimming(progress);
     colour.map(|channel| channel * factor)
 }
 
@@ -140,13 +140,24 @@ fn pose(entity: &Entity, kept: &Kept, fraction: f64, terrain: &TerrainMesh) -> (
     (at, heading)
 }
 
-/// An entity's colour: its army's, dimmed to its build progress when it is
-/// not complete and its kind is known.
-fn colour_of(entity: &Entity, kind: Option<&UnitKind>) -> [f32; 3] {
+/// The factor REN-067 dims an unfinished entity's colour by for a build
+/// `progress` from 0 to 1: `DIM_FLOOR + (1 - DIM_FLOOR) * progress`.
+#[must_use]
+pub fn dimming(progress: f64) -> f32 {
+    to_f32(DIM_FLOOR + (1.0 - DIM_FLOOR) * progress.clamp(0.0, 1.0))
+}
+
+/// An entity's colour and the factor it was dimmed by: its army's colour
+/// dimmed to its build progress when it is not complete and its kind is
+/// known, undimmed with the factor 1 otherwise.
+fn colour_of(entity: &Entity, kind: Option<&UnitKind>) -> ([f32; 3], f32) {
     let colour = army_colour(entity.army);
     match kind {
-        Some(kind) if !entity.complete => dim(colour, entity.progress(kind).to_num::<f64>()),
-        _ => colour,
+        Some(kind) if !entity.complete => {
+            let progress = entity.progress(kind).to_num::<f64>();
+            (dim(colour, progress), dimming(progress))
+        }
+        _ => (colour, 1.0),
     }
 }
 
@@ -169,11 +180,13 @@ pub fn instances(
         let (at, heading) = pose(entity, kept, fraction, mesh);
         let kind = kinds.get(&entity.blueprint);
         let (model, own) = shape_of(kind);
+        let (color, dimming) = colour_of(entity, kind);
         list.push(Instance {
             model,
             transform: placement(at, to_f32(heading), marker_size(own, camera_distance), 0.0)?,
-            color: colour_of(entity, kind),
+            color,
             style: Style::Flat,
+            dimming,
         });
     }
     for projectile in state.projectiles.values() {
@@ -186,6 +199,7 @@ pub fn instances(
             transform: placement(position(pos), 0.0, PROJECTILE_SIZE, 0.0)?,
             color: PROJECTILE_COLOUR,
             style: Style::Flat,
+            dimming: 1.0,
         });
     }
     Ok(list)
@@ -225,11 +239,13 @@ pub fn scene_instances(
         } else {
             heading
         };
+        let (color, dimming) = colour_of(entity, kind);
         *slot = Instance {
             model,
             transform: placement(at, to_f32(heading), unit.scale, FORWARD_YAW)?,
-            color: colour_of(entity, kind),
+            color,
             style: Style::Lit,
+            dimming,
         };
     }
     Ok(list)

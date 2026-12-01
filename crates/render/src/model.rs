@@ -6,8 +6,8 @@
 use crate::{AMBIENT, Error, INDEX_BYTES, LIGHT_DIRECTION, VERTEX_BYTES};
 
 /// Bytes of one instance as the renderer uploads it: the transform's sixteen
-/// `f32` and the colour's three.
-pub const INSTANCE_BYTES: u64 = 76;
+/// `f32`, the colour's three, and the dimming factor.
+pub const INSTANCE_BYTES: u64 = 80;
 
 /// Bytes of one texture coordinate pair as the renderer uploads it: two
 /// `f32`, in a buffer of their own.
@@ -51,6 +51,9 @@ pub struct Instance {
     pub color: [f32; 3],
     /// How the instance is shaded.
     pub style: Style,
+    /// The factor, above 0 and at most 1, by which the instance's colour was
+    /// dimmed, 1 for an undimmed one; a textured model is dimmed whole by it.
+    pub dimming: f32,
 }
 
 fn finite3(v: [f32; 3]) -> bool {
@@ -229,9 +232,10 @@ pub fn instances_fit(count: usize, max_buffer_size: u64) -> Result<(), Error> {
 /// # Errors
 /// [`Error::InstanceModel`] for an instance naming no model of the set,
 /// [`Error::InstanceTransform`] for a transform with a non-finite entry,
-/// and [`Error::InstanceColor`] for a colour channel that is not finite or
-/// is outside 0 to 1, the first offending instance in list order and, within
-/// one instance, in that order.
+/// [`Error::InstanceColor`] for a colour channel that is not finite or is
+/// outside 0 to 1, and [`Error::InstanceDimming`] for a dimming factor that
+/// is not finite or not above 0 and at most 1, the first offending instance
+/// in list order and, within one instance, in that order.
 pub fn check_instances(instances: &[Instance], models: usize) -> Result<(), Error> {
     for (at, instance) in instances.iter().enumerate() {
         if instance.model >= models {
@@ -250,6 +254,9 @@ pub fn check_instances(instances: &[Instance], models: usize) -> Result<(), Erro
         }
         if !instance.color.iter().all(|c| (0.0..=1.0).contains(c)) {
             return Err(Error::InstanceColor { instance: at });
+        }
+        if !(instance.dimming.is_finite() && instance.dimming > 0.0 && instance.dimming <= 1.0) {
+            return Err(Error::InstanceDimming { instance: at });
         }
     }
     Ok(())
