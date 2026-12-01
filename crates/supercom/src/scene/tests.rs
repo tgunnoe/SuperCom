@@ -1077,7 +1077,7 @@ fn conformance_gpu_close_zoom_draws_the_commander_mesh_lit_in_its_army_colour() 
         commander[2] - target[2] + drop / camera.pitch().tan(),
     );
 
-    let size = 512;
+    let size = 384;
     let water = WaterPlane::from_map(&prepared.map);
     let mut renderer = made.expect("the renderer is built on the adapter found");
     renderer
@@ -1152,8 +1152,9 @@ fn assert_textured_commander(
         "TEXTURED_COMMANDER untextured {vs_untextured} flat {vs_flat} absent {vs_absent} other {vs_other} army-lights {}",
         army.len()
     );
-    // Measured at 4,834, 4,835, 4,834, and 100 of the window's 9,216 pixels,
-    // with 4,278 army-coloured ones; llvmpipe gives 101 and 4,275.
+    // Measured at 4,423, 4,425, 4,423, and 289 of the window's 9,216 pixels,
+    // with 3,966 army-coloured ones; llvmpipe gives 4,423, 4,425, 4,423, and
+    // 281, with 3,963.
     for (name, count) in [
         ("untextured", vs_untextured),
         ("flat", vs_flat),
