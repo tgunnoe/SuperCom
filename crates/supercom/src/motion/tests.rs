@@ -205,9 +205,11 @@ fn step_in(
 /// at height `y`, worked from the eye and the pitch alone.
 fn meeting(goal: &Camera, pixel: [f32; 2], size: (f32, f32), y: f32) -> [f32; 2] {
     let (sin, cos) = goal.pitch().sin_cos();
-    let tan_half = (supercom_render::FOV_Y_RADIANS / 2.0).tan();
-    let across = (2.0 * pixel[0] / size.0 - 1.0) * tan_half * (size.0 / size.1);
-    let up = (1.0 - 2.0 * pixel[1] / size.1) * tan_half;
+    // The lens is 65 degrees wide: tan 32.5 degrees across, and that over
+    // the aspect ratio up.
+    let tan_half = 0.637_070_26_f32;
+    let across = (2.0 * pixel[0] / size.0 - 1.0) * tan_half;
+    let up = (1.0 - 2.0 * pixel[1] / size.1) * tan_half / (size.0 / size.1);
     let direction = [across, -sin + up * cos, -cos - up * sin];
     let eye = goal.eye();
     let t = (y - eye[1]) / direction[1];
