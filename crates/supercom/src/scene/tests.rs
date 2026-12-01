@@ -810,7 +810,7 @@ fn supercom_scene_draws_meshes_and_markers() {
         near[1].transform
     );
 
-    let far = drawn(&state, &kinds, 309.02);
+    let far = drawn(&state, &kinds, 200.920);
     let shapes: Vec<(usize, Style)> = far.iter().map(|i| (i.model, i.style)).collect();
     assert_eq!(
         shapes,
@@ -1152,8 +1152,8 @@ fn assert_textured_commander(
         "TEXTURED_COMMANDER untextured {vs_untextured} flat {vs_flat} absent {vs_absent} other {vs_other} army-lights {}",
         army.len()
     );
-    // Measured at 968, 968, 968, and 194 of the window's 9,216 pixels, with
-    // 733 army-coloured ones; llvmpipe gives 195 and 731.
+    // Measured at 4,834, 4,835, 4,834, and 100 of the window's 9,216 pixels,
+    // with 4,278 army-coloured ones; llvmpipe gives 101 and 4,275.
     for (name, count) in [
         ("untextured", vs_untextured),
         ("flat", vs_flat),
@@ -1394,7 +1394,7 @@ fn supercom_structures_face_south_whatever_their_heading() {
         assert!(close3(forward(&list[3]), forward(&list_at(0.3, 8.0)[3])));
         // The markers keep the heading they had: the structure's marker is
         // turned by it, its +x lying along (cos h, 0, sin h) times its size.
-        let far = list_at(heading, 309.02);
+        let far = list_at(heading, 200.920);
         let size = far[3].transform[0];
         let want = [h.cos(), 0.0, h.sin()];
         assert!(
